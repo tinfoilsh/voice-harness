@@ -1,26 +1,46 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { VoiceAssistant } from "../src/assistant.js";
+import { OUTPUT_SAMPLE_RATE } from "../src/protocol.js";
 import { stubAudio } from "./audio.js";
 import { CREATED, Enclave, settle } from "./enclave.js";
 
 afterEach(() => vi.unstubAllGlobals());
 
 /** An assistant whose session the enclave opened, where the browser's audio is the test's. */
-async function opened(enclave: Enclave, echoCancellation: "browser" | "own") {
+async function opened(enclave: Enclave, echoCancellation: "browser" | "own", ducking?: boolean) {
   const creating = VoiceAssistant.create({
     url: "wss://voice.example/v1/voice/realtime",
     serverKey: enclave.key.publicKey,
     credential: () => "token-1",
     connect: enclave.connect,
     echoCancellation,
+    ducking,
   });
   while (enclave.received.length === 0) await settle();
-  enclave.emit(CREATED);
+  enclave.emit({ ...CREATED, session: { ...CREATED.session, audio: { output: { speed: 1 } } } });
   return creating;
 }
 
 describe("VoiceAssistant", () => {
+  it.each([
+    { ducking: undefined, gains: [1, 0.25, 1] },
+    { ducking: false, gains: [1] },
+  ])("applies the requested volume policy and still stops on interruption (ducking: $ducking)", async ({ ducking, gains }) => {
+    const audio = stubAudio(OUTPUT_SAMPLE_RATE);
+    const enclave = new Enclave();
+    const assistant = await opened(enclave, "browser", ducking);
+    const id = "reply-1";
+    enclave.emit({ type: "response.created", response: { id } });
+    enclave.emit({ type: "playback.duck", response_id: id });
+    enclave.emit({ type: "playback.restore", response_id: id });
+    expect(audio.gains).toEqual(gains);
+
+    enclave.emit({ type: "playback.clear", response_id: id });
+    await expect.poll(() => enclave.received.at(-1)).toEqual({ type: "playback.cleared", response_id: id, audio_end_ms: 1000 });
+    await assistant.close();
+  });
+
   it.each(["browser", "own"] as const)("gives back a microphone it is given after it was closed (echo cancellation: %s)", async (echoCancellation) => {
     const audio = stubAudio();
     const assistant = await opened(new Enclave(), echoCancellation);

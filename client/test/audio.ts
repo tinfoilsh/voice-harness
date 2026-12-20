@@ -11,18 +11,22 @@ export interface Track {
  * worklet nodes that do nothing, and a microphone the test grants when it
  * chooses to.
  */
-export function stubAudio() {
+export function stubAudio(played = 0) {
+  const gains: number[] = [];
+  const setGain = (value: number) => gains.push(value);
   const node = () => ({ connect: (to: unknown) => to, disconnect: () => {}, gain: { value: 1 } });
   const contexts: { closed: boolean }[] = [];
   class FakeAudioContext {
     closed = false;
+    readonly state = "running";
+    readonly currentTime = 0;
     readonly sampleRate = 48000;
     readonly destination = node();
     readonly audioWorklet = { addModule: async () => {} };
     constructor() {
       contexts.push(this);
     }
-    createGain = node;
+    createGain = () => ({ ...node(), gain: { value: 1, cancelScheduledValues: () => {}, setValueAtTime: setGain, setTargetAtTime: setGain } });
     createAnalyser = node;
     createMediaStreamSource = node;
     async resume() {}
@@ -31,7 +35,12 @@ export function stubAudio() {
     }
   }
   class FakeAudioWorkletNode {
-    readonly port = { postMessage: () => {}, onmessage: null };
+    readonly port = {
+      onmessage: null as ((event: { data: unknown }) => void) | null,
+      postMessage: ({ type, num }: { type: string; num: number }) => {
+        if (type === "flush") this.port.onmessage?.({ data: { type: "flushed", num, played } });
+      },
+    };
     connect = (to: unknown) => to;
     disconnect = () => {};
   }
@@ -47,6 +56,7 @@ export function stubAudio() {
   vi.stubGlobal("navigator", { mediaDevices: { getUserMedia } });
   return {
     contexts,
+    gains,
     getUserMedia,
     /** Gives the page the microphone it asked for longest ago, and returns its track. */
     grant(): Track {

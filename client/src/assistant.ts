@@ -30,6 +30,8 @@ export interface AssistantOptions extends Pick<ConnectionOptions, "url" | "serve
    * loudest.
    */
   loudness?: number;
+  /** Lower playback during a possible interruption (default true). Confirmed interruptions still stop playback. */
+  ducking?: boolean;
   /**
    * Who keeps the assistant's own voice out of the microphone. `"browser"`,
    * the default, leaves it to the browser; some devices then play everything
@@ -397,6 +399,7 @@ export class VoiceAssistant {
       }
       case "playback.duck":
       case "playback.restore": {
+        if (this.options.ducking === false) break;
         const reply = this.current(event.response_id);
         if (reply?.playing !== undefined) this.player?.duck(reply.playing, event.type === "playback.duck");
         break;
