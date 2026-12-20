@@ -81,6 +81,15 @@ type turn struct {
 	over        *reply
 	judging     bool
 	judgedWords int
+	// echoes is the reply that was being played when the turn's speech
+	// began, and echoFrom where its audio was shortly before: the microphone
+	// may have picked up the reply's words from there on. held is what the
+	// recognizer sent of the turn while every word of it may be such an
+	// echo, and told is set once the turn's words are passed on.
+	echoes   *reply
+	echoFrom int
+	held     string
+	told     bool
 }
 
 // segment is a stretch of speech whose transcript is pending.
@@ -468,6 +477,14 @@ func (s *Session) finishTurn(t *turn) {
 		}
 	}
 	text := strings.Join(texts, " ")
+	s.mu.Lock()
+	echo, _ := t.echoed(text)
+	s.mu.Unlock()
+	if echo > 0 {
+		// The reply's own words, which the microphone picked up, are not
+		// the caller's.
+		text = strings.Join(strings.Fields(text)[echo:], wordSeparator)
+	}
 	if text == "" {
 		// Nothing was said: the turn is no part of the conversation.
 		s.emit(ServerEvent{Type: ServerTranscriptCompleted, ItemID: t.item})
@@ -476,7 +493,7 @@ func (s *Session) finishTurn(t *turn) {
 		return
 	}
 	s.awaitVoices(t)
-	segments := spokenSegments(t)
+	segments := spokenSegments(t, echo)
 	for index, part := range segments {
 		s.emit(ServerEvent{Type: ServerTranscriptSegment, ItemID: t.item, ID: t.item + "_" + strconv.Itoa(index+1), ContentIndex: new(int),
 			Text: part.Text, Speaker: part.Speaker, Start: &part.Start, End: &part.End})
@@ -643,20 +660,43 @@ func (s *Session) partial(delta string) {
 	heard.arrivals = append(heard.arrivals, arrival{bytes: len(strings.TrimSpace(t.partial)), samples: heard.samples, late: heard.ended})
 	said := strings.TrimSpace(strings.Join(append(slices.Clone(t.texts), strings.TrimSpace(t.partial)), " "))
 	words := len(strings.Fields(said))
+	// The reply's own words, which the microphone picked up, are not the
+	// caller's. While every word so far may be such an echo, none is passed
+	// on, stops the reply or needs a verdict.
+	echo, pending := t.echoed(said)
+	if echo > 0 {
+		said = strings.Join(strings.Fields(said)[echo:], wordSeparator)
+	}
+	if t.echoes != nil && !t.told {
+		switch {
+		case pending:
+			t.held += delta
+		case echo > 0:
+			delta = said
+		default:
+			delta = t.held + delta
+		}
+		t.told = !pending
+	}
 	over := t.over
 	running := over != nil && over.status == statusRunning
 	// Any word stops the reply unless only words meant for the assistant do.
-	stop := running && words > 0 && s.settings.Interruptions != InterruptionsIntentional
-	judge := running && !stop && !t.judging && words >= t.judgedWords+judgeEveryWords
+	stop := running && words > 0 && !pending && s.settings.Interruptions != InterruptionsIntentional
+	judge := running && !stop && !pending && !t.judging && words >= t.judgedWords+judgeEveryWords
 	if stop {
 		t.over = nil
 	}
 	if judge {
-		t.judging, t.judgedWords = true, words
+		t.judging = true
+	}
+	if judge || pending {
+		t.judgedWords = words
 	}
 	item := t.item
 	s.mu.Unlock()
-	s.emit(ServerEvent{Type: ServerTranscriptDelta, ItemID: item, Delta: delta})
+	if !pending {
+		s.emit(ServerEvent{Type: ServerTranscriptDelta, ItemID: item, Delta: delta})
+	}
 	if stop {
 		s.askInterrupt(over, ReasonTurnDetected)
 	}

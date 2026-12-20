@@ -183,7 +183,8 @@ func heardIn(frames []int8, from, to int) int {
 
 // spokenSegments returns a turn's words as the parts that one speaker said
 // each, in order, or nil when the diarizer told nothing about any of them.
-func spokenSegments(t *turn) []Segment {
+// The turn's first echo words are a reply's own, and are in no part.
+func spokenSegments(t *turn, echo int) []Segment {
 	var parts []Segment
 	told := false
 	for _, heard := range t.segments {
@@ -197,6 +198,10 @@ func spokenSegments(t *turn) []Segment {
 			told = true
 		}
 		for _, word := range words {
+			if echo > 0 {
+				echo--
+				continue
+			}
 			speaker := ""
 			if word.speaker != 0 {
 				speaker = speakerName(word.speaker)

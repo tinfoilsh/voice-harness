@@ -181,6 +181,9 @@ func (s *Session) heard(probability float32, window []byte) {
 	for _, event := range events {
 		switch event {
 		case speechConfirmed:
+			if audible {
+				s.overhears(r)
+			}
 			s.speechStarted(hear.segmentAt, audible && (interruptions == InterruptionsAnySpeech || interruptions == InterruptionsIntentional), r)
 		case segmentKept:
 			hear.sending = false
