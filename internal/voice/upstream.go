@@ -72,14 +72,19 @@ type ChatRequest struct {
 	Tools           []json.RawMessage
 	ReasoningEffort string
 	MaxTokens       int
-	// Metadata is the session's, for an enclave whose own service writes
-	// the replies.
+	// Metadata is the session's, and Voice the voice the reply is spoken
+	// with, for an enclave whose own service writes the replies.
 	Metadata json.RawMessage
+	Voice    AudioOutput
 }
 
 type ChatDelta struct {
 	Text      string
 	Reasoning string
+	// Voice is a change of the voice that the enclave's own service makes:
+	// what the reply says from here on is spoken with it, and the replies
+	// after it.
+	Voice *AudioOutputUpdate
 }
 
 type ChatResult struct {

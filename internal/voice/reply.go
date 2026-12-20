@@ -106,6 +106,9 @@ type reply struct {
 	judgment *Judgment
 	rounds   []*round
 	chunks   []*speech.Chunk
+	// voice is what the reply's next sentence is spoken with: the settings'
+	// voice, until the enclave's own service changes it.
+	voice AudioOutput
 	// The client reports when playback starts and where it ends. In between
 	// the reply is audible, and its position follows the clock.
 	audioSamples    int
@@ -147,9 +150,11 @@ type round struct {
 	finished  bool
 }
 
+// sentence is a sentence of a reply, and the voice that speaks it.
 type sentence struct {
 	round int
 	text  string
+	voice AudioOutput
 }
 
 func (r *reply) markLocked(name string) {
@@ -211,6 +216,7 @@ func (s *Session) startReply(item *Item, spoken bool, own *Settings) {
 		ctx: ctx, cancel: cancel, finished: make(chan struct{}), drained: make(chan struct{}), stopped: make(chan int, 1),
 		decided: make(chan struct{}),
 		status:  statusRunning, onset: -1, waits: map[string]chan string{}, timings: map[string]float64{},
+		voice: settings.Audio.Output,
 	}
 	if item != nil {
 		r.item = item.ID
@@ -377,13 +383,17 @@ func (s *Session) converse(r *reply, sentences chan<- sentence) error {
 		s.mu.Lock()
 		r.rounds = append(r.rounds, current)
 		r.markLocked(numbered("llm_request", index))
+		voice := r.voice
 		s.mu.Unlock()
 		var chunker speech.Chunker
 		pass := func(chunks []string) error {
 			for _, chunk := range chunks {
-				s.mark(r, "first_sentence")
+				s.mu.Lock()
+				r.markLocked("first_sentence")
+				voice := r.voice
+				s.mu.Unlock()
 				select {
-				case sentences <- sentence{round: index, text: chunk}:
+				case sentences <- sentence{round: index, text: chunk, voice: voice}:
 				case <-r.ctx.Done():
 					return r.ctx.Err()
 				}
@@ -393,7 +403,7 @@ func (s *Session) converse(r *reply, sentences chan<- sentence) error {
 		var passErr error
 		result, err := s.up.Chat(r.ctx, ChatRequest{
 			Model: r.settings.Model, Messages: messages, Tools: tools,
-			ReasoningEffort: r.settings.Reasoning.Effort, MaxTokens: limit, Metadata: r.settings.Metadata,
+			ReasoningEffort: r.settings.Reasoning.Effort, MaxTokens: limit, Metadata: r.settings.Metadata, Voice: voice,
 		}, func(delta ChatDelta) {
 			if delta.Reasoning != "" {
 				s.mark(r, "llm_first_reasoning")
@@ -406,6 +416,9 @@ func (s *Session) converse(r *reply, sentences chan<- sentence) error {
 			}
 			if delta.Reasoning != "" {
 				s.emit(ServerEvent{Type: ServerReasoningDelta, ResponseID: r.id, Delta: delta.Reasoning})
+			}
+			if delta.Voice != nil {
+				s.revoice(r, *delta.Voice)
 			}
 			if delta.Text == "" || passErr != nil {
 				return
@@ -473,6 +486,25 @@ func (s *Session) converse(r *reply, sentences chan<- sentence) error {
 		messages = append(append(messages, assistant), results...)
 	}
 	return errors.New("the model kept calling tools; the reply ends here")
+}
+
+// revoice changes a reply's voice on the word of the enclave's own service,
+// which wrote the change into the reply: the sentences the reply has yet to
+// finish are spoken with it. The replies after it are too once the reply is
+// finished, see finish. A voice the settings do not take is left as it was.
+func (s *Session) revoice(r *reply, change AudioOutputUpdate) {
+	change.Format = nil
+	s.mu.Lock()
+	settings := r.settings
+	settings.Audio.Output = r.voice
+	settings, err := settings.with(&SettingsUpdate{Audio: &AudioUpdate{Output: &change}})
+	if err == nil {
+		r.voice = settings.Audio.Output
+	}
+	s.mu.Unlock()
+	if err != nil {
+		s.emit(ServerEvent{Type: ServerError, Error: &Error{Type: ErrorServer, Code: CodeResponse, Message: "the reply asked for a voice the session cannot take: " + err.Error()}})
+	}
 }
 
 func numbered(name string, index int) string {
@@ -560,7 +592,7 @@ func (s *Session) speakSentence(r *reply, next sentence) error {
 	if err := s.waitForPlayback(r); err != nil {
 		return err
 	}
-	voice := r.settings.Audio.Output
+	voice := next.voice
 	s.mu.Lock()
 	follows := r.audioSamples > 0
 	s.mu.Unlock()
@@ -816,6 +848,14 @@ func (s *Session) finish(r *reply, status, reason string, played int, source str
 		// on from the turn it answered.
 		s.continued = r.turns
 	}
+	// A voice the reply changed its own to is the session's from here on,
+	// unless nobody heard anything of the reply, which is then asked for
+	// again, or the client set a voice meanwhile.
+	var revoiced *Settings
+	if len(items) > 0 && r.voice != r.settings.Audio.Output && s.settings.Audio.Output == r.settings.Audio.Output {
+		s.settings.Audio.Output = r.voice
+		revoiced = new(s.settings)
+	}
 	r.markLocked("finalized")
 	metrics.TextGenerated, metrics.TextHeard, metrics.ToolCalls = strings.Join(generated, " "), strings.Join(heardParts, " "), tools
 	if r.onset >= 0 {
@@ -840,6 +880,9 @@ func (s *Session) finish(r *reply, status, reason string, played int, source str
 	s.mu.Unlock()
 	for _, item := range items {
 		s.emit(ServerEvent{Type: ServerItemDone, Item: &item})
+	}
+	if revoiced != nil {
+		s.emit(ServerEvent{Type: ServerSessionUpdated, Session: revoiced})
 	}
 	s.emit(ServerEvent{Type: ServerResponseDone, Response: response})
 }

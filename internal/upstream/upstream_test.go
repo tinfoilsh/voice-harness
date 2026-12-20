@@ -92,6 +92,9 @@ func TestChatCollectsTextThinkingAndToolCalls(t *testing.T) {
 	}
 }
 
+// revoiced is an event of a reply's stream that changes the voice.
+const revoiced = `{"audio":{"output":{"voice":"iris","speed":0.9}}}`
+
 func TestRepliesAreAskedOfTheEnclavesOwnService(t *testing.T) {
 	var routed []string
 	router := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -105,37 +108,51 @@ func TestRepliesAreAskedOfTheEnclavesOwnService(t *testing.T) {
 		path, credential = r.URL.Path, r.Header.Get("Authorization")
 		json.NewDecoder(r.Body).Decode(&asked)
 		w.Header().Set("Content-Type", "text/event-stream")
-		fmt.Fprintf(w, "data: %s\n\ndata: %s\n\n", `{"choices":[{"delta":{"content":"From the agent."}}]}`, sseDone)
+		fmt.Fprintf(w, "data: %s\n\ndata: %s\n\ndata: %s\n\n", `{"choices":[{"delta":{"content":"From the agent."}}]}`, revoiced, sseDone)
 	}))
 	t.Cleanup(own.Close)
 	up := Unverified(router.URL, router.Client()).WithResponder(own.URL+"/turns").For(func() string { return testCredential }, func() {}, func() {})
 
 	var text strings.Builder
+	var changes []voice.AudioOutputUpdate
 	question := "Hi"
-	request := voice.ChatRequest{Model: "auto", Messages: []voice.Message{{Role: "user", Content: &question}}, Metadata: json.RawMessage(`{"thread":"t1"}`)}
-	if _, err := up.Chat(context.Background(), request, func(delta voice.ChatDelta) { text.WriteString(delta.Text) }); err != nil {
+	reed := voice.AudioOutput{Model: "voxtral-tts", Voice: "reed", Speed: 1.2}
+	request := voice.ChatRequest{Model: "auto", Messages: []voice.Message{{Role: "user", Content: &question}}, Metadata: json.RawMessage(`{"thread":"t1"}`), Voice: reed}
+	heed := func(delta voice.ChatDelta) {
+		text.WriteString(delta.Text)
+		if delta.Voice != nil {
+			changes = append(changes, *delta.Voice)
+		}
+	}
+	if _, err := up.Chat(context.Background(), request, heed); err != nil {
 		t.Fatal(err)
 	}
 	if text.String() != "From the agent." || path != "/turns" || credential != testCredential || len(routed) != 0 {
 		t.Fatalf("reply %q asked at %q with the credential %q; the router was asked %q", text.String(), path, credential, routed)
 	}
-	if asked.Model != "auto" || len(asked.Messages) != 1 || string(asked.Metadata) != `{"thread":"t1"}` {
-		t.Fatalf("the enclave's service was asked %+v", asked)
+	if asked.Model != "auto" || len(asked.Messages) != 1 || string(asked.Metadata) != `{"thread":"t1"}` || asked.Audio == nil || asked.Audio.Output != reed {
+		t.Fatalf("the enclave's service was asked %+v, with the voice %+v", asked, asked.Audio)
+	}
+	// The service changes the voice in its stream.
+	if len(changes) != 1 || *changes[0].Voice != "iris" || *changes[0].Speed != 0.9 || changes[0].Model != nil {
+		t.Fatalf("the voice was changed to %+v", changes)
 	}
 	// The voice stays the router's.
 	if err := up.Speak(context.Background(), voice.SpeechRequest{Model: "qwen3-tts", Voice: "serena", Text: "Hello."}, func([]byte) {}); err != nil || !slices.Equal(routed, []string{speechPath}) {
 		t.Fatalf("speech: %v, the router was asked %q", err, routed)
 	}
 
-	// The router's language model is told nothing of the metadata.
+	// The router's language model is told nothing of the metadata or the
+	// voice, and changes no voice.
 	var sent chatBody
 	plain := standIn(t, func(w http.ResponseWriter, r *http.Request) {
 		json.NewDecoder(r.Body).Decode(&sent)
 		w.Header().Set("Content-Type", "text/event-stream")
-		fmt.Fprintf(w, "data: %s\n\n", sseDone)
+		fmt.Fprintf(w, "data: %s\n\ndata: %s\n\n", revoiced, sseDone)
 	})
-	if _, err := plain.Chat(context.Background(), request, func(voice.ChatDelta) {}); err != nil || sent.Model != "auto" || sent.Metadata != nil {
-		t.Fatalf("the router's language model was asked %+v: %v", sent, err)
+	changes = nil
+	if _, err := plain.Chat(context.Background(), request, heed); err != nil || sent.Model != "auto" || sent.Metadata != nil || sent.Audio != nil || len(changes) != 0 {
+		t.Fatalf("the router's language model was asked %+v and changed the voice to %+v: %v", sent, changes, err)
 	}
 }
 

@@ -32,8 +32,15 @@ type chatBody struct {
 	MaxTokens       int               `json:"max_tokens"`
 	ReasoningEffort string            `json:"reasoning_effort,omitempty"`
 	Tools           []json.RawMessage `json:"tools,omitempty"`
-	// Metadata is the session's, for the enclave's own service only.
+	// Metadata is the session's and Audio the voice the reply is spoken
+	// with, for the enclave's own service only.
 	Metadata json.RawMessage `json:"metadata,omitempty"`
+	Audio    *chatAudio      `json:"audio,omitempty"`
+}
+
+// chatAudio names a voice as a session's settings do.
+type chatAudio struct {
+	Output voice.AudioOutput `json:"output"`
 }
 
 type chatStreamOptions struct {
@@ -41,7 +48,12 @@ type chatStreamOptions struct {
 }
 
 type chatChunk struct {
-	Error   json.RawMessage `json:"error"`
+	Error json.RawMessage `json:"error"`
+	// Audio changes the voice from this event on. Only the enclave's own
+	// service is heeded.
+	Audio *struct {
+		Output *voice.AudioOutputUpdate `json:"output"`
+	} `json:"audio"`
 	Choices []struct {
 		Delta struct {
 			Content          string `json:"content"`
@@ -66,7 +78,8 @@ type chatChunk struct {
 }
 
 // Chat asks for a reply: of the enclave's own service when it has one, with
-// the session's metadata, and else of the router's language model.
+// the session's metadata and the voice the reply is spoken with, and else of
+// the router's language model.
 func (c *caller) Chat(ctx context.Context, request voice.ChatRequest, delta func(voice.ChatDelta)) (voice.ChatResult, error) {
 	body := chatBody{
 		Model: request.Model, Messages: request.Messages, Stream: true, StreamOptions: chatStreamOptions{IncludeUsage: true},
@@ -74,7 +87,7 @@ func (c *caller) Chat(ctx context.Context, request voice.ChatRequest, delta func
 	}
 	own := c.service.responder != ""
 	if own {
-		body.Metadata = request.Metadata
+		body.Metadata, body.Audio = request.Metadata, &chatAudio{Output: request.Voice}
 	}
 	payload, err := json.Marshal(body)
 	if err != nil {
@@ -118,6 +131,9 @@ func (c *caller) Chat(ctx context.Context, request voice.ChatRequest, delta func
 		}
 		if chunk.Usage != nil {
 			result.ReasoningTokens = chunk.Usage.CompletionTokensDetails.ReasoningTokens
+		}
+		if own && chunk.Audio != nil && chunk.Audio.Output != nil {
+			delta(voice.ChatDelta{Voice: chunk.Audio.Output})
 		}
 		for _, choice := range chunk.Choices {
 			if reasoning := choice.Delta.ReasoningContent + choice.Delta.Reasoning; reasoning != "" {
