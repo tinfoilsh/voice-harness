@@ -56,6 +56,15 @@ describe("VoiceAssistant", () => {
     expect(audio.contexts.every((context) => context.closed)).toBe(true);
   });
 
+  it("plays replies at the device's rate, where the browser's echo canceller hears them", async () => {
+    const audio = stubAudio();
+    const assistant = await opened(new Enclave(), "browser");
+    await assistant.unlockAudio();
+
+    expect(audio.contexts.map((context) => context.options?.sampleRate)).toEqual([undefined]);
+    await assistant.close();
+  });
+
   it("asks for no microphone once it was closed", async () => {
     const audio = stubAudio();
     const assistant = await opened(new Enclave(), "own");

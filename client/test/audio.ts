@@ -15,7 +15,7 @@ export function stubAudio(played = 0) {
   const gains: number[] = [];
   const setGain = (value: number) => gains.push(value);
   const node = () => ({ connect: (to: unknown) => to, disconnect: () => {}, gain: { value: 1 } });
-  const contexts: { closed: boolean }[] = [];
+  const contexts: { closed: boolean; options?: AudioContextOptions }[] = [];
   class FakeAudioContext {
     closed = false;
     readonly state = "running";
@@ -23,7 +23,7 @@ export function stubAudio(played = 0) {
     readonly sampleRate = 48000;
     readonly destination = node();
     readonly audioWorklet = { addModule: async () => {} };
-    constructor() {
+    constructor(readonly options?: AudioContextOptions) {
       contexts.push(this);
     }
     createGain = () => ({ ...node(), gain: { value: 1, cancelScheduledValues: () => {}, setValueAtTime: setGain, setTargetAtTime: setGain } });

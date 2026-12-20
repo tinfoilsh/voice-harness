@@ -73,22 +73,18 @@ export class Player {
   }
 
   /**
-   * `ownRate`: the context runs at the rate of the replies when the browser
-   * allows it. A context that a microphone enters too runs at the device's
-   * rate instead: not every browser resamples a microphone.
+   * The context runs at the device's rate, and the worklet brings the replies
+   * to it. A browser's echo canceller does not hear a context that runs at a
+   * rate of its own in every browser, and not every browser lets a
+   * microphone enter one.
    *
    * `loudness`: the gain replies are played with. Above 1 a limiter follows
    * it, which itself makes up for what it takes from the peaks.
    *
    * `worklet`: where the page serves the player worklet, when it does.
    */
-  static async create(handlers: PlayerHandlers, prebufferMs = 200, ownRate = true, loudness = 1, worklet?: string | URL): Promise<Player> {
-    let context: AudioContext;
-    try {
-      context = new AudioContext(ownRate ? { sampleRate: OUTPUT_SAMPLE_RATE, latencyHint: "interactive" } : { latencyHint: "interactive" });
-    } catch {
-      context = new AudioContext({ latencyHint: "interactive" });
-    }
+  static async create(handlers: PlayerHandlers, prebufferMs = 200, loudness = 1, worklet?: string | URL): Promise<Player> {
+    const context = new AudioContext({ latencyHint: "interactive" });
     await addWorklet(context, PLAYER_WORKLET, worklet);
     const output = new AudioWorkletNode(context, PLAYER_PROCESSOR, { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [1] });
     const volume = context.createGain();
