@@ -112,7 +112,12 @@ func TestTurnEndsWhenTheClientStopsSendingAudio(t *testing.T) {
 
 // talking opens a session whose first reply is being played.
 func talking(t *testing.T, up *stubUpstream, settings string) (*client, string) {
-	up.turns = append([]stubTurn{{text: "Once upon a time there was a lighthouse keeper."}}, up.turns...)
+	return telling(t, up, settings, "Once upon a time there was a lighthouse keeper.")
+}
+
+// telling opens a session whose first reply, a story, is being played.
+func telling(t *testing.T, up *stubUpstream, settings, story string) (*client, string) {
+	up.turns = append([]stubTurn{{text: story}}, up.turns...)
 	later := up.transcripts
 	up.transcripts = nil
 	c := newClient(t, up, settings)
@@ -346,6 +351,200 @@ func TestSpeechWithoutAVerdictOnItsWordsStopsTheReply(t *testing.T) {
 		c.stream(talk)
 		c.wait(ServerPlaybackClear, 1, response)
 	})
+}
+
+// heardLater is how long after a reply began to be played the microphone
+// picks it up in these tests: by then the reply has said all its words.
+const heardLater = time.Second
+
+// recognizes has the recognizer send words of the speech under way.
+func (c *client) recognizes(up *stubUpstream, words string) {
+	up.mu.Lock()
+	up.transcriber.sent += words
+	up.mu.Unlock()
+	up.transcriber.partial(words)
+}
+
+func TestAReplysEchoIsNotTheCallersWords(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		// The microphone picks the reply up from its second word on, and the
+		// caller then asks about it.
+		up := &stubUpstream{
+			transcripts: []string{"upon a time there was a lighthouse keeper. Which lighthouse?"},
+			turns:       []stubTurn{{text: "The old one."}},
+			voices:      []Voices{voiceOf(0), voiceOf(0)},
+		}
+		c, response := talking(t, up, `{"audio":{"input":{"diarization":{}}}}`)
+		time.Sleep(heardLater)
+		told := c.count(ServerTranscriptDelta)
+		c.stream(clip(t, 0, 1200))
+		c.next(ServerPlaybackDuck, 1)
+		for _, word := range []string{"up", "on", " a", " time", " th", "ere"} {
+			c.recognizes(up, word)
+		}
+		synctest.Wait()
+		if c.count(ServerPlaybackClear) != 0 || c.count(ServerTranscriptDelta) != told {
+			t.Fatalf("the reply's own words stopped it, or were passed on: %v", c.types())
+		}
+		// The caller's first word stops the reply, as any word of theirs does.
+		c.recognizes(up, " was a lighthouse keeper. Which")
+		c.wait(ServerPlaybackClear, 1, response)
+		if heard := c.next(ServerTranscriptDelta, told+1); heard.Delta != "Which" {
+			t.Fatalf("the caller's first word came as %q", heard.Delta)
+		}
+		played := int(heardLater.Milliseconds())
+		c.send(ClientPlaybackCleared, ClientEvent{ResponseID: response, AudioEndMS: &played})
+		c.stream(clip(t, 1200, firstSpeechEnd))
+		c.playAll(2)
+		if said := c.next(ServerTranscriptCompleted, 2); said.Transcript != "Which lighthouse?" {
+			t.Fatalf("the turn: %+v", said)
+		}
+		if parts := c.items()[2].Content[0].Segments; len(parts) != 1 || parts[0].Text != "Which lighthouse?" || parts[0].Speaker != "Speaker 1" {
+			t.Fatalf("the turn's parts by speaker: %+v", parts)
+		}
+		want := []string{"user:Speaker 1: Tell me a story", "assistant:Once upon a time there was a lighthouse keeper.", "user:Speaker 1: Which lighthouse?", "assistant:The old one."}
+		if got := c.history(); !slices.Equal(got, want) {
+			t.Fatalf("history %q", got)
+		}
+	})
+}
+
+func TestATurnThatIsOnlyAReplysEchoIsNoTurn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		up := &stubUpstream{decide: meant(""), transcripts: []string{"Once upon a time there was a lighthouse keeper."}, turns: []stubTurn{{text: "Unasked."}}}
+		c, response := talking(t, up, onlyMeant)
+		time.Sleep(heardLater)
+		told, judged := c.count(ServerTranscriptDelta), len(up.judged())
+		c.stream(clip(t, 0, 1200))
+		for _, delta := range []string{"Once", " up", "on", " a", " time"} {
+			c.recognizes(up, delta)
+		}
+		// The reply ends while the microphone still hears it.
+		c.send(ClientPlaybackStopped, ClientEvent{ResponseID: response})
+		if done := c.wait(ServerResponseDone, 1, response).Response; done.Status != StatusCompleted {
+			t.Fatalf("reply %+v", done)
+		}
+		c.stream(clip(t, 1200, firstSpeechEnd))
+		time.Sleep(2 * time.Second)
+		if said := c.next(ServerTranscriptCompleted, 2); said.Transcript != "" {
+			t.Fatalf("the reply's own words came as a turn: %+v", said)
+		}
+		if c.count(ServerTranscriptDelta) != told || len(up.judged()) != judged {
+			t.Fatalf("the reply's own words were passed on, or judged (%d verdicts): %v", len(up.judged()), c.types())
+		}
+		if c.count(ServerResponseCreated) != 1 || c.count(ServerResponseSkipped) != 0 {
+			t.Fatalf("the reply's own words were answered, or kept as said to someone else: %v", c.types())
+		}
+		want := []string{"user:Tell me a story", "assistant:Once upon a time there was a lighthouse keeper."}
+		if got := c.history(); !slices.Equal(got, want) {
+			t.Fatalf("history %q", got)
+		}
+	})
+}
+
+func TestAFewWordsOfAReplyAreTheCallersOwn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		up := &stubUpstream{transcripts: []string{"Lighthouse keeper?"}, turns: []stubTurn{{text: "Yes, a keeper."}}}
+		c, response := talking(t, up, "")
+		time.Sleep(heardLater)
+		c.stream(clip(t, 0, firstSpeechEnd))
+		c.wait(ServerPlaybackClear, 1, response)
+		played := 100
+		c.send(ClientPlaybackCleared, ClientEvent{ResponseID: response, AudioEndMS: &played})
+		c.playAll(2)
+		if said := c.next(ServerTranscriptCompleted, 2); said.Transcript != "Lighthouse keeper?" {
+			t.Fatalf("the turn: %+v", said)
+		}
+	})
+}
+
+// longStory is a reply of five sentences, about half a second of audio each
+// with the pause before it.
+const longStory = "The keeper climbed the stairs at dusk. He lit the great lamp for the ships. The sea was calm and silver " +
+	"that night. A small boat came out of the fog. Its sailor waved and went on north."
+
+func TestWordsAReplySaidBeforeATurnBeganAreTheCallersOwn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		up := &stubUpstream{transcripts: []string{"The keeper climbed the stairs?"}, turns: []stubTurn{{text: "Every evening."}}}
+		c, response := telling(t, up, "", longStory)
+		// The caller speaks once the reply is two seconds in, before its
+		// last sentence: its first sentence cannot be what the microphone
+		// hears.
+		time.Sleep(2 * time.Second)
+		c.stream(clip(t, 0, 1200))
+		c.recognizes(up, "The keeper")
+		c.wait(ServerPlaybackClear, 1, response)
+		played := 2000
+		c.send(ClientPlaybackCleared, ClientEvent{ResponseID: response, AudioEndMS: &played})
+		c.stream(clip(t, 1200, firstSpeechEnd))
+		c.playAll(2)
+		if said := c.next(ServerTranscriptCompleted, 2); said.Transcript != "The keeper climbed the stairs?" {
+			t.Fatalf("the turn: %+v", said)
+		}
+	})
+}
+
+func TestAWordAReplyHasYetToSayStopsIt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		up := &stubUpstream{}
+		c, _ := telling(t, up, "", longStory)
+		// The reply is in its second sentence, and the fog in its fourth.
+		time.Sleep(300 * time.Millisecond)
+		c.stream(clip(t, 0, 1200))
+		c.recognizes(up, "Fog?")
+		synctest.Wait()
+		if c.count(ServerPlaybackClear) != 1 {
+			t.Fatalf("a word the reply had not said yet did not stop it: %v", c.types())
+		}
+	})
+}
+
+func TestUnplayedWordsSurviveAnInterruption(t *testing.T) {
+	const (
+		caller   = "A small boat"
+		position = 300 * time.Millisecond
+	)
+	for _, ack := range []bool{true, false} {
+		synctest.Test(t, func(t *testing.T) {
+			up := &stubUpstream{decide: meant("boat"), transcripts: []string{caller}, turns: []stubTurn{{text: "Right."}}}
+			c, response := telling(t, up, onlyMeant, longStory)
+			time.Sleep(position)
+			c.stream(clip(t, 0, 1200))
+			c.recognizes(up, caller)
+			c.wait(ServerPlaybackClear, 1, response)
+			played := int(position.Milliseconds())
+			if ack {
+				c.send(ClientPlaybackCleared, ClientEvent{ResponseID: response, AudioEndMS: &played})
+			} else {
+				// A drain notification may race the request to clear playback.
+				c.send(ClientPlaybackStopped, ClientEvent{ResponseID: response})
+			}
+			c.stream(clip(t, 1200, secondSpeechAt))
+			if got := c.next(ServerTranscriptCompleted, 2).Transcript; got != caller {
+				t.Fatalf("acknowledged=%v: caller said %q, got %q", ack, caller, got)
+			}
+			done := c.wait(ServerResponseDone, 1, response).Response
+			if done.Metrics.PlayedMS != played || strings.Contains(done.Metrics.TextHeard, caller) {
+				t.Fatalf("unexpected playback position: %+v", done.Metrics)
+			}
+		})
+	}
+}
+
+func TestEchoDoesNotVoteForTheCallersSpeaker(t *testing.T) {
+	const wordDuration = time.Second
+	const framesPerWord = int(wordDuration / VoiceFrame)
+	frames := slices.Concat(slices.Repeat([]int8{0}, echoWords*framesPerWord), slices.Repeat([]int8{1}, framesPerWord))
+	heard := &segment{
+		text:    "Once upon a stop!",
+		samples: samplesIn((echoWords+1)*wordDuration + segmentSilence),
+		spoke:   &Voices{Frames: frames},
+	}
+	parts := spokenSegments(&turn{segments: []*segment{heard}}, echoWords)
+	want := []Segment{{Speaker: "Speaker 2", Text: "stop!", Start: 3, End: 4}}
+	if !slices.Equal(parts, want) {
+		t.Fatalf("caller after echo: %+v", parts)
+	}
 }
 
 func TestClientEndsTurnsWithTurnDetectionOff(t *testing.T) {
