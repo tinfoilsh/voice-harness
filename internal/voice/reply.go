@@ -108,7 +108,8 @@ type reply struct {
 	chunks   []*speech.Chunk
 	// voice is what the reply's next sentence is spoken with: the settings'
 	// voice, until the enclave's own service changes it.
-	voice AudioOutput
+	voice          AudioOutput
+	clientSetVoice bool
 	// The client reports when playback starts and where it ends. In between
 	// the reply is audible, and its position follows the clock.
 	audioSamples    int
@@ -852,7 +853,7 @@ func (s *Session) finish(r *reply, status, reason string, played int, source str
 	// unless nobody heard anything of the reply, which is then asked for
 	// again, or the client set a voice meanwhile.
 	var revoiced *Settings
-	if len(items) > 0 && r.voice != r.settings.Audio.Output && s.settings.Audio.Output == r.settings.Audio.Output {
+	if len(items) > 0 && !r.clientSetVoice && r.voice != r.settings.Audio.Output && s.settings.Audio.Output == r.settings.Audio.Output {
 		s.settings.Audio.Output = r.voice
 		revoiced = new(s.settings)
 	}

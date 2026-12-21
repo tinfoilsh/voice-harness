@@ -820,6 +820,37 @@ func TestAVoiceTheClientSetsDuringAReplyStays(t *testing.T) {
 	}
 }
 
+func TestClientCanRestoreTheOriginalPaceDuringAReply(t *testing.T) {
+	const slower = 0.8
+	for _, tc := range []struct {
+		name    string
+		changes []string
+		want    float64
+	}{
+		{"restored pace", []string{`{"audio":{"output":{"speed":1.5}}}`, `{"audio":{"output":{"speed":1}}}`}, DefaultSpeed},
+		{"input only", []string{`{"audio":{"input":{"gain_control":{"type":"auto"}}}}`}, slower},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			up := &stubUpstream{turns: []stubTurn{{text: "Certainly.", voice: &AudioOutputUpdate{Speed: new(slower)}}, {text: "Hello."}}}
+			c := newClient(t, up, "")
+			c.say(up, "Speak slower")
+			response := c.next(ServerResponseCreated, 1).Response.ID
+			c.wait(ServerAudioDone, 1, response)
+			c.send(ClientPlaybackStarted, ClientEvent{ResponseID: response})
+			for _, update := range tc.changes {
+				c.update(update)
+			}
+			c.send(ClientPlaybackStopped, ClientEvent{ResponseID: response})
+			c.wait(ServerResponseDone, 1, response)
+			c.say(up, "Continue")
+			c.playAll(2)
+			if got := up.requests[1].Voice.Speed; got != tc.want || c.count(ServerError) != 0 {
+				t.Fatalf("next pace %v, want %v; events %v", got, tc.want, c.types())
+			}
+		})
+	}
+}
+
 func TestAVoiceTheSettingsDoNotTakeIsLeftAsItWas(t *testing.T) {
 	// No voice is played at twenty times its pace.
 	tooFast := 20.0

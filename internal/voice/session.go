@@ -313,6 +313,13 @@ func (s *Session) update(event ClientEvent) {
 		// A gain control that is switched on starts from the audio as it is.
 		s.ear.level = leveler{}
 	}
+	if r := s.reply; r != nil && update.Audio != nil && update.Audio.Output != nil {
+		// Choosing the original voice again is still an explicit choice.
+		out := update.Audio.Output
+		if out.Model != nil || out.Voice != nil || out.Speed != nil {
+			r.clientSetVoice = true
+		}
+	}
 	s.settings = settings
 	s.show(settings)
 	var previous Transcriber
