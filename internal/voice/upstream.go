@@ -84,7 +84,8 @@ type ChatDelta struct {
 	// Voice is a change of the voice that the enclave's own service makes:
 	// what the reply says from here on is spoken with it, and the replies
 	// after it.
-	Voice *AudioOutputUpdate
+	Voice        *AudioOutputUpdate
+	InvalidVoice bool
 }
 
 type ChatResult struct {

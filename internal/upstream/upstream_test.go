@@ -108,18 +108,22 @@ func TestRepliesAreAskedOfTheEnclavesOwnService(t *testing.T) {
 		path, credential = r.URL.Path, r.Header.Get("Authorization")
 		json.NewDecoder(r.Body).Decode(&asked)
 		w.Header().Set("Content-Type", "text/event-stream")
-		fmt.Fprintf(w, "data: %s\n\ndata: %s\n\ndata: %s\n\n", `{"choices":[{"delta":{"content":"From the agent."}}]}`, revoiced, sseDone)
+		fmt.Fprintf(w, "data: %s\n\ndata: %s\n\ndata: %s\n\n", `{"audio":{"output":{"speed":"fast"}},"choices":[{"delta":{"content":"From the agent."}}]}`, revoiced, sseDone)
 	}))
 	t.Cleanup(own.Close)
 	up := Unverified(router.URL, router.Client()).WithResponder(own.URL+"/turns").For(func() string { return testCredential }, func() {}, func() {})
 
 	var text strings.Builder
 	var changes []voice.AudioOutputUpdate
+	var invalid int
 	question := "Hi"
 	reed := voice.AudioOutput{Model: "voxtral-tts", Voice: "reed", Speed: 1.2}
 	request := voice.ChatRequest{Model: "auto", Messages: []voice.Message{{Role: "user", Content: &question}}, Metadata: json.RawMessage(`{"thread":"t1"}`), Voice: reed}
 	heed := func(delta voice.ChatDelta) {
 		text.WriteString(delta.Text)
+		if delta.InvalidVoice {
+			invalid++
+		}
 		if delta.Voice != nil {
 			changes = append(changes, *delta.Voice)
 		}
@@ -134,8 +138,8 @@ func TestRepliesAreAskedOfTheEnclavesOwnService(t *testing.T) {
 		t.Fatalf("the enclave's service was asked %+v, with the voice %+v", asked, asked.Audio)
 	}
 	// The service changes the voice in its stream.
-	if len(changes) != 1 || *changes[0].Voice != "iris" || *changes[0].Speed != 0.9 || changes[0].Model != nil {
-		t.Fatalf("the voice was changed to %+v", changes)
+	if invalid != 1 || len(changes) != 1 || *changes[0].Voice != "iris" || *changes[0].Speed != 0.9 || changes[0].Model != nil {
+		t.Fatalf("the voice was changed to %+v with %d refusals", changes, invalid)
 	}
 	// The voice stays the router's.
 	if err := up.Speak(context.Background(), voice.SpeechRequest{Model: "qwen3-tts", Voice: "serena", Text: "Hello."}, func([]byte) {}); err != nil || !slices.Equal(routed, []string{speechPath}) {

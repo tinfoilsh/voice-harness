@@ -418,7 +418,9 @@ func (s *Session) converse(r *reply, sentences chan<- sentence) error {
 			if delta.Reasoning != "" {
 				s.emit(ServerEvent{Type: ServerReasoningDelta, ResponseID: r.id, Delta: delta.Reasoning})
 			}
-			if delta.Voice != nil {
+			if delta.InvalidVoice {
+				s.fail(CodeResponse, "the reply specified an invalid audio.output", "")
+			} else if delta.Voice != nil {
 				s.revoice(r, *delta.Voice)
 			}
 			if delta.Text == "" || passErr != nil {

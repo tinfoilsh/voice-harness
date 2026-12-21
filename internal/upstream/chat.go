@@ -51,9 +51,7 @@ type chatChunk struct {
 	Error json.RawMessage `json:"error"`
 	// Audio changes the voice from this event on. Only the enclave's own
 	// service is heeded.
-	Audio *struct {
-		Output *voice.AudioOutputUpdate `json:"output"`
-	} `json:"audio"`
+	Audio   json.RawMessage `json:"audio"`
 	Choices []struct {
 		Delta struct {
 			Content          string `json:"content"`
@@ -132,8 +130,15 @@ func (c *caller) Chat(ctx context.Context, request voice.ChatRequest, delta func
 		if chunk.Usage != nil {
 			result.ReasoningTokens = chunk.Usage.CompletionTokensDetails.ReasoningTokens
 		}
-		if own && chunk.Audio != nil && chunk.Audio.Output != nil {
-			delta(voice.ChatDelta{Voice: chunk.Audio.Output})
+		if own && chunk.Audio != nil {
+			var audio struct {
+				Output *voice.AudioOutputUpdate `json:"output"`
+			}
+			if err := json.Unmarshal(chunk.Audio, &audio); err != nil {
+				delta(voice.ChatDelta{InvalidVoice: true})
+			} else if audio.Output != nil {
+				delta(voice.ChatDelta{Voice: audio.Output})
+			}
 		}
 		for _, choice := range chunk.Choices {
 			if reasoning := choice.Delta.ReasoningContent + choice.Delta.Reasoning; reasoning != "" {
