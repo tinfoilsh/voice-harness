@@ -314,7 +314,7 @@ func (s *Session) restore(r *reply) {
 func (s *Session) judged() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.turn != nil && (s.turn.judging || s.turn.judgedWords > 0)
+	return s.turn != nil && (s.turn.judging || s.turn.judgedWords > 0 || s.turn.held != "")
 }
 
 // askInterrupt stops a reply, once.

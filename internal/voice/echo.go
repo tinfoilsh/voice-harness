@@ -71,10 +71,7 @@ func (t *turn) echoed(said string) (count int, whole bool) {
 		text.WriteString(chunk.Text + wordSeparator)
 	}
 	// A reply that is no longer played has said all it was going to.
-	until := r.audioSamples
-	if r.audible {
-		until = r.heardLocked()
-	}
+	until := r.heardLocked()
 	perRune := samplesPerRune(r.chunks)
 	spoken := plainWords(text.String())
 	saidBy := func(played int) int {
@@ -97,14 +94,18 @@ func (t *turn) echoed(said string) (count int, whole bool) {
 		for length < len(words) && start+length < len(spoken) && words[length] == spoken[start+length] {
 			length++
 		}
+		// A delta may end inside a word. Hold that prefix, but never
+		// count the incomplete word as a match in a final transcript.
+		if length == len(words)-1 && start+length < len(spoken) && strings.HasPrefix(spoken[start+length], words[length]) {
+			whole = true
+		}
 		run = max(run, length)
 	}
-	whole = run > 0 && run == len(words)
 	switch {
 	case run < echoWords:
-		return 0, whole
-	case whole:
+		return 0, whole || run > 0 && run == len(words)
+	case run == len(words):
 		return len(fields), true
 	}
-	return at[run], false
+	return at[run], whole
 }

@@ -329,6 +329,7 @@ func (s *Session) run(r *reply) {
 	s.mu.Lock()
 	running := r.status == statusRunning
 	played := r.heardLocked()
+	r.played = played
 	r.audible = false
 	s.mu.Unlock()
 	if !running {
@@ -707,6 +708,8 @@ func (s *Session) interruptLocked(r *reply, reason string) {
 	}
 	r.status = statusStopping
 	estimate := r.heardLocked()
+	// Stop the playback clock while waiting for the player's exact position.
+	r.played, r.audible = estimate, false
 	s.mu.Unlock()
 	r.cancel()
 	if r.settings.textOnly() {
@@ -753,6 +756,7 @@ func (s *Session) finish(r *reply, status, reason string, played int, source str
 	s.mu.Lock()
 	r.status, r.audible = status, false
 	played = max(0, min(played, r.audioSamples))
+	r.played = played
 	perRune := samplesPerRune(r.chunks)
 	written := r.settings.textOnly()
 	var items []Item

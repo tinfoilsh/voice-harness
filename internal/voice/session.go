@@ -688,8 +688,6 @@ func (s *Session) partial(delta string) {
 	}
 	if judge {
 		t.judging = true
-	}
-	if judge || pending {
 		t.judgedWords = words
 	}
 	item := t.item
@@ -728,17 +726,21 @@ func (s *Session) cancel(event ClientEvent) {
 func (s *Session) playback(event ClientEvent) {
 	s.mu.Lock()
 	r := s.reply
-	if r == nil || r.id != event.ResponseID {
+	if r == nil || r.id != event.ResponseID || (r.status != statusRunning && r.status != statusStopping) {
 		s.mu.Unlock()
 		return
 	}
-	if event.AudioEndMS != nil {
+	if event.Type == ClientPlaybackStopped {
+		r.played = r.audioSamples
+	} else if event.Type == ClientPlaybackCleared && event.AudioEndMS != nil {
+		r.played = max(0, min(*event.AudioEndMS*samplesPerMS, r.audioSamples))
+	} else if event.AudioEndMS != nil {
 		r.played = max(r.played, min(*event.AudioEndMS*samplesPerMS, r.audioSamples))
 	}
 	played := r.played
 	switch event.Type {
 	case ClientPlaybackStarted:
-		if !r.playbackStarted {
+		if !r.playbackStarted && r.status == statusRunning {
 			r.playbackStarted, r.audible, r.audibleSince = true, true, time.Now()
 			r.markLocked("playback_started")
 		}
