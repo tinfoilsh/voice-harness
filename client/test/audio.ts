@@ -12,6 +12,7 @@ export interface Track {
  * chooses to.
  */
 export function stubAudio(played = 0) {
+  const modules: (string | URL)[] = [];
   const gains: number[] = [];
   const setGain = (value: number) => gains.push(value);
   const node = () => ({ connect: (to: unknown) => to, disconnect: () => {}, gain: { value: 1 } });
@@ -22,7 +23,7 @@ export function stubAudio(played = 0) {
     readonly currentTime = 0;
     readonly sampleRate = 48000;
     readonly destination = node();
-    readonly audioWorklet = { addModule: async () => {} };
+    readonly audioWorklet = { addModule: async (url: string | URL) => { modules.push(url); } };
     constructor(readonly options?: AudioContextOptions) {
       contexts.push(this);
     }
@@ -56,6 +57,7 @@ export function stubAudio(played = 0) {
   vi.stubGlobal("navigator", { mediaDevices: { getUserMedia } });
   return {
     contexts,
+    modules,
     gains,
     getUserMedia,
     /** Gives the page the microphone it asked for longest ago, and returns its track. */

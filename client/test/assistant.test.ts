@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { VoiceAssistant } from "../src/assistant.js";
+import { Player } from "../src/player.js";
 import { OUTPUT_SAMPLE_RATE } from "../src/protocol.js";
 import { stubAudio } from "./audio.js";
 import { CREATED, Enclave, settle } from "./enclave.js";
@@ -21,6 +22,19 @@ async function opened(enclave: Enclave, echoCancellation: "browser" | "own", duc
   enclave.emit({ ...CREATED, session: { ...CREATED.session, audio: { output: { speed: 1 } } } });
   return creating;
 }
+
+describe("Player", () => {
+  it.each([true, false, undefined])("keeps volume and worklet placement for callers passing ownRate=%s", async (rate) => {
+    const audio = stubAudio();
+    const volume = 0.5;
+    const worklet = "/voice/player-worklet.js";
+    const player = await Player.create({ onStarted: vi.fn(), onProgress: vi.fn(), onDrained: vi.fn() }, undefined, rate, volume, worklet);
+    expect(audio.modules).toEqual([worklet]);
+    expect((player.rendered as GainNode).gain.value).toBe(volume);
+    expect(audio.contexts.map((context) => context.options?.sampleRate)).toEqual([undefined]);
+    await player.close();
+  });
+});
 
 describe("VoiceAssistant", () => {
   it.each([

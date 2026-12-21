@@ -83,7 +83,12 @@ export class Player {
    *
    * `worklet`: where the page serves the player worklet, when it does.
    */
-  static async create(handlers: PlayerHandlers, prebufferMs = 200, loudness = 1, worklet?: string | URL): Promise<Player> {
+  static create(handlers: PlayerHandlers, prebufferMs?: number, loudness?: number, worklet?: string | URL): Promise<Player>;
+  /** @deprecated Playback always uses the device rate. Omit the ownRate argument. */
+  static create(handlers: PlayerHandlers, prebufferMs?: number, ownRate?: boolean, loudness?: number, worklet?: string | URL): Promise<Player>;
+  static async create(handlers: PlayerHandlers, prebufferMs = 200, volumeOrRate?: number | boolean, fileOrVolume?: string | URL | number, file?: string | URL): Promise<Player> {
+    const loudness = typeof volumeOrRate === "number" ? volumeOrRate : typeof fileOrVolume === "number" ? fileOrVolume : 1;
+    const worklet = typeof fileOrVolume === "number" ? file : fileOrVolume ?? file;
     const context = new AudioContext({ latencyHint: "interactive" });
     await addWorklet(context, PLAYER_WORKLET, worklet);
     const output = new AudioWorkletNode(context, PLAYER_PROCESSOR, { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [1] });
