@@ -515,16 +515,35 @@ func TestUnplayedWordsSurviveAnInterruption(t *testing.T) {
 			played := int(position.Milliseconds())
 			if ack {
 				c.send(ClientPlaybackCleared, ClientEvent{ResponseID: response, AudioEndMS: &played})
+			} else {
+				// A drain notification may race the request to clear playback.
+				c.send(ClientPlaybackStopped, ClientEvent{ResponseID: response})
+			}
+			c.stream(clip(t, 1200, secondSpeechAt))
+			if got := c.next(ServerTranscriptCompleted, 2).Transcript; got != caller {
+				t.Fatalf("acknowledged=%v: caller said %q, got %q", ack, caller, got)
 			}
 			done := c.wait(ServerResponseDone, 1, response).Response
 			if done.Metrics.PlayedMS != played || strings.Contains(done.Metrics.TextHeard, caller) {
 				t.Fatalf("unexpected playback position: %+v", done.Metrics)
 			}
-			c.stream(clip(t, 1200, firstSpeechEnd))
-			if got := c.next(ServerTranscriptCompleted, 2).Transcript; got != caller {
-				t.Fatalf("acknowledged=%v: caller said %q, got %q", ack, caller, got)
-			}
 		})
+	}
+}
+
+func TestEchoDoesNotVoteForTheCallersSpeaker(t *testing.T) {
+	const wordDuration = time.Second
+	const framesPerWord = int(wordDuration / VoiceFrame)
+	frames := slices.Concat(slices.Repeat([]int8{0}, echoWords*framesPerWord), slices.Repeat([]int8{1}, framesPerWord))
+	heard := &segment{
+		text:    "Once upon a stop!",
+		samples: samplesIn((echoWords+1)*wordDuration + segmentSilence),
+		spoke:   &Voices{Frames: frames},
+	}
+	parts := spokenSegments(&turn{segments: []*segment{heard}}, echoWords)
+	want := []Segment{{Speaker: "Speaker 2", Text: "stop!", Start: 3, End: 4}}
+	if !slices.Equal(parts, want) {
+		t.Fatalf("caller after echo: %+v", parts)
 	}
 }
 

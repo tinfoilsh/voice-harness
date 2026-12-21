@@ -192,16 +192,18 @@ func spokenSegments(t *turn, echo int) []Segment {
 			continue
 		}
 		words := heard.words()
+		skip := min(echo, len(words))
+		echo -= skip
+		words = words[skip:]
+		if len(words) == 0 {
+			continue
+		}
 		if heard.spoke != nil && len(heard.spoke.Frames) > 0 {
 			attribute(words, *heard.spoke)
 			bySentence(words)
 			told = true
 		}
 		for _, word := range words {
-			if echo > 0 {
-				echo--
-				continue
-			}
 			speaker := ""
 			if word.speaker != 0 {
 				speaker = speakerName(word.speaker)

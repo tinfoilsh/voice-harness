@@ -726,7 +726,8 @@ func (s *Session) cancel(event ClientEvent) {
 func (s *Session) playback(event ClientEvent) {
 	s.mu.Lock()
 	r := s.reply
-	if r == nil || r.id != event.ResponseID || (r.status != statusRunning && r.status != statusStopping) {
+	clearing := r != nil && r.status == statusStopping && event.Type == ClientPlaybackCleared
+	if r == nil || r.id != event.ResponseID || (r.status != statusRunning && !clearing) {
 		s.mu.Unlock()
 		return
 	}
@@ -740,7 +741,7 @@ func (s *Session) playback(event ClientEvent) {
 	played := r.played
 	switch event.Type {
 	case ClientPlaybackStarted:
-		if !r.playbackStarted && r.status == statusRunning {
+		if !r.playbackStarted {
 			r.playbackStarted, r.audible, r.audibleSince = true, true, time.Now()
 			r.markLocked("playback_started")
 		}
