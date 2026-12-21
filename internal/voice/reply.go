@@ -854,11 +854,7 @@ func (s *Session) finish(r *reply, status, reason string, played int, source str
 	// A voice the reply changed its own to is the session's from here on,
 	// unless nobody heard anything of the reply, which is then asked for
 	// again, or the client set a voice meanwhile.
-	var revoiced *Settings
-	if len(items) > 0 && !r.clientSetVoice && r.voice != r.settings.Audio.Output && s.settings.Audio.Output == r.settings.Audio.Output {
-		s.settings.Audio.Output = r.voice
-		revoiced = new(s.settings)
-	}
+	revoiced := len(heardParts) > 0 && r.voice != r.settings.Audio.Output
 	r.markLocked("finalized")
 	metrics.TextGenerated, metrics.TextHeard, metrics.ToolCalls = strings.Join(generated, " "), strings.Join(heardParts, " "), tools
 	if r.onset >= 0 {
@@ -884,8 +880,24 @@ func (s *Session) finish(r *reply, status, reason string, played int, source str
 	for _, item := range items {
 		s.emit(ServerEvent{Type: ServerItemDone, Item: &item})
 	}
-	if revoiced != nil {
-		s.emit(ServerEvent{Type: ServerSessionUpdated, Session: revoiced})
+	if revoiced {
+		s.keepVoice(r)
 	}
 	s.emit(ServerEvent{Type: ServerResponseDone, Response: response})
+}
+
+// Session.update holds hearing through notification. Use the same ordering
+// here so an earlier snapshot cannot arrive after a manual choice.
+func (s *Session) keepVoice(r *reply) {
+	s.hearing.Lock()
+	defer s.hearing.Unlock()
+	s.mu.Lock()
+	if r.clientSetVoice || s.settings.Audio.Output != r.settings.Audio.Output {
+		s.mu.Unlock()
+		return
+	}
+	s.settings.Audio.Output = r.voice
+	settings := s.settings
+	s.mu.Unlock()
+	s.emit(ServerEvent{Type: ServerSessionUpdated, Session: &settings})
 }

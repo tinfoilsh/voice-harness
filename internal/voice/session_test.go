@@ -665,7 +665,8 @@ func TestClientRunsToolsAndTheirResultsAreKept(t *testing.T) {
 
 func TestToolTheClientWasAskedForStaysWhenTheReplyIsInterrupted(t *testing.T) {
 	call := ToolCall{ID: "call_1", Type: "function", Function: ToolFunction{Name: "save_note", Arguments: `{}`}}
-	up := &stubUpstream{turns: []stubTurn{{calls: []ToolCall{call}}, {text: "It was not saved."}}}
+	change := &AudioOutputUpdate{Speed: new(0.8)}
+	up := &stubUpstream{turns: []stubTurn{{calls: []ToolCall{call}, voice: change}, {text: "It was not saved."}}}
 	c := newClient(t, up, "")
 	c.say(up, "Save a note")
 	c.next(ServerFunctionCall, 1)
@@ -685,6 +686,9 @@ func TestToolTheClientWasAskedForStaysWhenTheReplyIsInterrupted(t *testing.T) {
 	c.send(ClientResponseCreate, ClientEvent{})
 	if done := c.playAll(2); done.Metrics.TextHeard != "It was not saved." || len(up.requests) != 2 {
 		t.Fatalf("the reply asked for after a late output: %+v after %d model requests", done.Metrics, len(up.requests))
+	}
+	if up.requests[1].Voice.Speed != DefaultSpeed || c.count(ServerSessionUpdated) != 0 {
+		t.Fatal("a tool-only reply changed the voice without saying anything")
 	}
 }
 
@@ -815,8 +819,26 @@ func TestAVoiceTheClientSetsDuringAReplyStays(t *testing.T) {
 	c.wait(ServerResponseDone, 1, response)
 	c.say(up, "No, faster")
 	c.playAll(2)
-	if asked := up.requests[1].Voice.Speed; asked != 1.5 {
+	if asked := up.requests[1].Voice.Speed; asked != 1.5 || c.count(ServerSessionUpdated) != 1 || c.next(ServerSessionUpdated, 1).Session.Audio.Output.Speed != asked {
 		t.Fatalf("after the client set its pace, the service was told the pace %v", asked)
+	}
+}
+
+func TestManualChoiceWhileFinishingAReplyIsTheLastUpdate(t *testing.T) {
+	change := &AudioOutputUpdate{Speed: new(0.8)}
+	up := &stubUpstream{turns: []stubTurn{{text: "Of course.", voice: change}}}
+	c := newClient(t, up, "")
+	emit := c.session.emit
+	c.session.emit = func(event ServerEvent) {
+		emit(event)
+		if event.Type == ServerItemDone && event.Item.Role == RoleAssistant {
+			c.update(`{"audio":{"output":{"speed":1.5}}}`)
+		}
+	}
+	c.say(up, "Slow down")
+	c.playAll(1)
+	if got := c.next(ServerSessionUpdated, 1).Session.Audio.Output.Speed; got != 1.5 || c.count(ServerSessionUpdated) != 1 {
+		t.Fatalf("pace %v, updates %d", got, c.count(ServerSessionUpdated))
 	}
 }
 
