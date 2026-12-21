@@ -110,6 +110,10 @@ type stubTurn struct {
 	text      string
 	calls     []ToolCall
 	finish    string
+	// voice is a change of the voice that the turn makes, as the enclave's
+	// own service would, before its word number voiceAt.
+	voice   *AudioOutputUpdate
+	voiceAt int
 }
 
 type stubTranscriber struct {
@@ -169,6 +173,9 @@ func (u *stubUpstream) Chat(ctx context.Context, request ChatRequest, delta func
 		delta(ChatDelta{Reasoning: turn.reasoning})
 	}
 	for index, word := range strings.SplitAfter(turn.text, " ") {
+		if turn.voice != nil && index == turn.voiceAt {
+			delta(ChatDelta{Voice: turn.voice})
+		}
 		if index == 1 && gate != nil {
 			select {
 			case <-gate:
@@ -658,7 +665,8 @@ func TestClientRunsToolsAndTheirResultsAreKept(t *testing.T) {
 
 func TestToolTheClientWasAskedForStaysWhenTheReplyIsInterrupted(t *testing.T) {
 	call := ToolCall{ID: "call_1", Type: "function", Function: ToolFunction{Name: "save_note", Arguments: `{}`}}
-	up := &stubUpstream{turns: []stubTurn{{calls: []ToolCall{call}}, {text: "It was not saved."}}}
+	change := &AudioOutputUpdate{Speed: new(0.8)}
+	up := &stubUpstream{turns: []stubTurn{{calls: []ToolCall{call}, voice: change}, {text: "It was not saved."}}}
 	c := newClient(t, up, "")
 	c.say(up, "Save a note")
 	c.next(ServerFunctionCall, 1)
@@ -678,6 +686,9 @@ func TestToolTheClientWasAskedForStaysWhenTheReplyIsInterrupted(t *testing.T) {
 	c.send(ClientResponseCreate, ClientEvent{})
 	if done := c.playAll(2); done.Metrics.TextHeard != "It was not saved." || len(up.requests) != 2 {
 		t.Fatalf("the reply asked for after a late output: %+v after %d model requests", done.Metrics, len(up.requests))
+	}
+	if up.requests[1].Voice.Speed != DefaultSpeed || c.count(ServerSessionUpdated) != 0 {
+		t.Fatal("a tool-only reply changed the voice without saying anything")
 	}
 }
 
@@ -736,6 +747,144 @@ func TestSpeedShortensAudioAndThinkingStaysOutOfHistory(t *testing.T) {
 	}
 	if got := c.history(); !slices.Equal(got, []string{"user:Question", "assistant:Forty two is the answer to that."}) {
 		t.Fatalf("history %q", got)
+	}
+}
+
+func TestTheServiceThatWritesTheRepliesChangesTheVoice(t *testing.T) {
+	iris, slower := "iris", 0.8
+	up := &stubUpstream{turns: []stubTurn{
+		{text: "Of course I can. Is this pace better?", voice: &AudioOutputUpdate{Voice: &iris, Speed: &slower}, voiceAt: 4},
+		{text: "Good."},
+	}}
+	c := newClient(t, up, `{"audio":{"output":{"model":"voxtral-tts","voice":"reed"}}}`)
+	c.say(up, "Speak slower, please")
+	done := c.playAll(1)
+	reed := AudioOutput{Format: Format{Type: FormatPCM, Rate: OutputSampleRate}, Model: "voxtral-tts", Voice: "reed", Speed: DefaultSpeed}
+	if asked := up.requests[0].Voice; asked != reed {
+		t.Fatalf("the service was told the voice %+v", asked)
+	}
+	// The sentence that was whole before the change keeps the voice it was
+	// written for, and the next one is spoken with the new one, slower.
+	want := []SpeechRequest{{Model: "voxtral-tts", Voice: "reed", Text: "Of course I can."}, {Model: "voxtral-tts", Voice: "iris", Text: "Is this pace better?"}}
+	if !slices.Equal(up.spoken, want) {
+		t.Fatalf("spoken %+v", up.spoken)
+	}
+	first, second := done.Metrics.Speech[0], done.Metrics.Speech[1]
+	if first.Samples != first.SourceSamples || float64(second.Samples) < 1.2*float64(second.SourceSamples) {
+		t.Fatalf("the sentences took %d of %d and %d of %d samples", first.Samples, first.SourceSamples, second.Samples, second.SourceSamples)
+	}
+	changed := reed
+	changed.Voice, changed.Speed = iris, slower
+	if told := c.next(ServerSessionUpdated, 1).Session.Audio.Output; told != changed {
+		t.Fatalf("the client was told the voice %+v", told)
+	}
+	// The replies after it are spoken with it too.
+	c.say(up, "Yes")
+	c.playAll(2)
+	if asked, spoken := up.requests[1].Voice, up.spoken[2]; asked != changed || spoken.Voice != iris {
+		t.Fatalf("the next reply: the service was told %+v, and %+v was spoken", asked, spoken)
+	}
+}
+
+func TestAVoiceChangedInAReplyNobodyHeardIsNotKept(t *testing.T) {
+	slower := 0.8
+	change := &AudioOutputUpdate{Speed: &slower}
+	up := &stubUpstream{turns: []stubTurn{{text: "Slower it is.", voice: change}, {text: "Slower it is, and here is one.", voice: change}}, speechGate: make(chan struct{})}
+	c := newClient(t, up, "")
+	c.say(up, "Speak slower")
+	c.stopAt(1, 0)
+	close(up.speechGate)
+	// The turn is asked again with what the caller added, of a service that
+	// is told the voice as it was: its change is not made twice.
+	c.say(up, "and tell me a joke")
+	c.playAll(2)
+	if asked := up.requests[1].Voice.Speed; asked != DefaultSpeed || c.count(ServerSessionUpdated) != 1 {
+		t.Fatalf("the service was told the pace %v, and the client of %d changes", asked, c.count(ServerSessionUpdated))
+	}
+	if told := c.next(ServerSessionUpdated, 1).Session.Audio.Output.Speed; told != slower {
+		t.Fatalf("the client was told the pace %v", told)
+	}
+}
+
+func TestAVoiceTheClientSetsDuringAReplyStays(t *testing.T) {
+	slower := 0.8
+	up := &stubUpstream{turns: []stubTurn{{text: "Slower it is.", voice: &AudioOutputUpdate{Speed: &slower}}, {text: "Faster, then."}}}
+	c := newClient(t, up, "")
+	c.say(up, "Speak slower")
+	response := c.next(ServerResponseCreated, 1).Response.ID
+	c.wait(ServerAudioDone, 1, response)
+	c.update(`{"audio":{"output":{"speed":1.5}}}`)
+	c.send(ClientPlaybackStarted, ClientEvent{ResponseID: response})
+	c.send(ClientPlaybackStopped, ClientEvent{ResponseID: response})
+	c.wait(ServerResponseDone, 1, response)
+	c.say(up, "No, faster")
+	c.playAll(2)
+	if asked := up.requests[1].Voice.Speed; asked != 1.5 || c.count(ServerSessionUpdated) != 1 || c.next(ServerSessionUpdated, 1).Session.Audio.Output.Speed != asked {
+		t.Fatalf("after the client set its pace, the service was told the pace %v", asked)
+	}
+}
+
+func TestManualChoiceWhileFinishingAReplyIsTheLastUpdate(t *testing.T) {
+	change := &AudioOutputUpdate{Speed: new(0.8)}
+	up := &stubUpstream{turns: []stubTurn{{text: "Of course.", voice: change}}}
+	c := newClient(t, up, "")
+	emit := c.session.emit
+	c.session.emit = func(event ServerEvent) {
+		emit(event)
+		if event.Type == ServerItemDone && event.Item.Role == RoleAssistant {
+			c.update(`{"audio":{"output":{"speed":1.5}}}`)
+		}
+	}
+	c.say(up, "Slow down")
+	c.playAll(1)
+	if got := c.next(ServerSessionUpdated, 1).Session.Audio.Output.Speed; got != 1.5 || c.count(ServerSessionUpdated) != 1 {
+		t.Fatalf("pace %v, updates %d", got, c.count(ServerSessionUpdated))
+	}
+}
+
+func TestClientCanRestoreTheOriginalPaceDuringAReply(t *testing.T) {
+	const slower = 0.8
+	for _, tc := range []struct {
+		name    string
+		changes []string
+		want    float64
+	}{
+		{"restored pace", []string{`{"audio":{"output":{"speed":1.5}}}`, `{"audio":{"output":{"speed":1}}}`}, DefaultSpeed},
+		{"input only", []string{`{"audio":{"input":{"gain_control":{"type":"auto"}}}}`}, slower},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			up := &stubUpstream{turns: []stubTurn{{text: "Certainly.", voice: &AudioOutputUpdate{Speed: new(slower)}}, {text: "Hello."}}}
+			c := newClient(t, up, "")
+			c.say(up, "Speak slower")
+			response := c.next(ServerResponseCreated, 1).Response.ID
+			c.wait(ServerAudioDone, 1, response)
+			c.send(ClientPlaybackStarted, ClientEvent{ResponseID: response})
+			for _, update := range tc.changes {
+				c.update(update)
+			}
+			c.send(ClientPlaybackStopped, ClientEvent{ResponseID: response})
+			c.wait(ServerResponseDone, 1, response)
+			c.say(up, "Continue")
+			c.playAll(2)
+			if got := up.requests[1].Voice.Speed; got != tc.want || c.count(ServerError) != 0 {
+				t.Fatalf("next pace %v, want %v; events %v", got, tc.want, c.types())
+			}
+		})
+	}
+}
+
+func TestAVoiceTheSettingsDoNotTakeIsLeftAsItWas(t *testing.T) {
+	// No voice is played at twenty times its pace.
+	tooFast := 20.0
+	up := &stubUpstream{turns: []stubTurn{{text: "As fast as I can.", voice: &AudioOutputUpdate{Speed: &tooFast}}}}
+	c := newClient(t, up, "")
+	c.say(up, "Speak a hundred times faster")
+	done := c.playAll(1)
+	if failed := c.next(ServerError, 1).Error; failed.Code != CodeResponse || failed.Type != ErrorServer {
+		t.Fatalf("the client was told %+v", failed)
+	}
+	if spoken := done.Metrics.Speech[0]; spoken.Samples != spoken.SourceSamples || c.count(ServerSessionUpdated) != 0 || done.Status != StatusCompleted {
+		t.Fatalf("the reply %+v took %d of %d samples: %v", done, spoken.Samples, spoken.SourceSamples, c.types())
 	}
 }
 
