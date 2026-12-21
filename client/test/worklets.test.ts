@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import type { EchoReadings } from "../src/echo.js";
+import { OUTPUT_SAMPLE_RATE } from "../src/protocol.js";
 import { CAPTURE_PROCESSOR, CAPTURE_WORKLET, PLAYER_PROCESSOR, PLAYER_WORKLET, addWorklet } from "../src/worklets.js";
 import { NEAR_WALL, RATE, decibels, echo, power, voice } from "./signals.js";
 
 /** A render quantum of the Web Audio API, in frames. */
 const QUANTUM = 128;
+const CD_SAMPLE_RATE = 44100;
 
 interface Message {
   type: string;
@@ -53,6 +55,18 @@ const tone = (hertz: number, rate: number, length: number, delay = 0) =>
   Float32Array.from({ length }, (_, i) => 0.4 * Math.sin((2 * Math.PI * hertz * (i - delay)) / rate));
 
 describe("the player", () => {
+  it("reports interrupted playback in source samples at a fractional device rate", () => {
+    const processor = load(PLAYER_WORKLET, PLAYER_PROCESSOR, CD_SAMPLE_RATE);
+    const num = 1;
+    const output = new Float32Array(QUANTUM);
+    const blocks = Math.floor(CD_SAMPLE_RATE / QUANTUM / 2);
+    send(processor, { type: "begin", num, sourceRate: OUTPUT_SAMPLE_RATE, prebufferMs: 0 });
+    send(processor, { type: "audio", num, pcm: new Int16Array(OUTPUT_SAMPLE_RATE).buffer });
+    for (let i = 0; i < blocks; i++) processor.process([], [[output]]);
+    send(processor, { type: "flush", num });
+    expect(processor.posted.at(-1)).toMatchObject({ type: "flushed", played: Math.floor(blocks * QUANTUM * OUTPUT_SAMPLE_RATE / CD_SAMPLE_RATE) });
+  });
+
   it("renders a reply sample for sample in a context at the reply's rate", () => {
     const reply = tone(1000, 24000, 2400);
     const { rendered, processor } = play(reply, 24000);

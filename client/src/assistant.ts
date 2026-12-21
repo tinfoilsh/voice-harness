@@ -169,7 +169,6 @@ export class VoiceAssistant {
         },
       },
       this.options.prebufferMs,
-      this.options.echoCancellation !== "own",
       this.options.loudness,
       this.options.worklets?.player,
     );
