@@ -42,8 +42,9 @@ func (s *Session) newItemID() string {
 }
 
 // chatMessages is the conversation as the language model reads it. With
-// label each spoken line starts with who said it, and with lines turns that
-// follow each other stay on lines of their own.
+// label each spoken line starts with who said it, and a user's message also
+// holds what was heard part by part. With lines turns that follow each other
+// stay on lines of their own.
 func chatMessages(items []Item, label, lines bool) []Message {
 	separator := wordSeparator
 	if lines {
@@ -62,15 +63,17 @@ func chatMessages(items []Item, label, lines bool) []Message {
 				messages = append(messages, Message{Role: RoleAssistant, Content: &words})
 				continue
 			}
+			var spoken []SpokenPart
 			if label {
-				words = spokenLines(item)
+				words, spoken = spokenLines(item), spokenParts(item)
 			}
 			if last := len(messages) - 1; last >= 0 && messages[last].Role == RoleUser {
 				joined := strings.TrimSpace(*messages[last].Content + separator + words)
 				messages[last].Content = &joined
+				messages[last].Spoken = append(messages[last].Spoken, spoken...)
 				continue
 			}
-			messages = append(messages, Message{Role: RoleUser, Content: &words})
+			messages = append(messages, Message{Role: RoleUser, Content: &words, Spoken: spoken})
 		case ItemFunctionCall:
 			if calling < 0 {
 				calling = len(messages)
