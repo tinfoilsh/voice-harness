@@ -184,12 +184,25 @@ const (
 )
 
 // Message is one entry of a conversation as the language model reads it, in
-// the chat completions format.
+// the chat completions format. Spoken is what a session that tells speakers
+// apart heard of a user's message, part by part: it is for an enclave whose
+// own service writes the replies, and no language model is sent it.
 type Message struct {
-	Role       string     `json:"role"`
-	Content    *string    `json:"content"`
-	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
-	ToolCallID string     `json:"tool_call_id,omitempty"`
+	Role       string       `json:"role"`
+	Content    *string      `json:"content"`
+	ToolCalls  []ToolCall   `json:"tool_calls,omitempty"`
+	ToolCallID string       `json:"tool_call_id,omitempty"`
+	Spoken     []SpokenPart `json:"spoken,omitempty"`
+}
+
+// SpokenPart is words of a spoken message that one speaker said. Speaker is
+// the speaker's number, from 1 in the order the diarizer first heard the
+// voices, and Name the name of a speaker a client named instead. A part of a
+// speaker nobody could tell has neither.
+type SpokenPart struct {
+	Speaker int    `json:"speaker,omitempty"`
+	Name    string `json:"name,omitempty"`
+	Text    string `json:"text"`
 }
 
 type ToolCall struct {
