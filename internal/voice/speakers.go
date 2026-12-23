@@ -50,7 +50,9 @@ func speakerName(speaker int) string {
 }
 
 // speakerNumber is the number in a label that speakerName wrote, and 0 for
-// any other label: a name a client gave, or none.
+// any other label: a name a client gave, or none. A client that gives a
+// speaker such a label names that numbered speaker, as the label reads to
+// the language model.
 func speakerNumber(label string) int {
 	digits, numbered := strings.CutPrefix(label, speakerPrefix)
 	number, err := strconv.Atoi(digits)
