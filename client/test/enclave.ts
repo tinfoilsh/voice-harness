@@ -24,8 +24,14 @@ export class Enclave {
   private parts: Uint8Array[] = [];
   private client!: Socket;
 
+  /** How many connections were opened; each is a channel of its own. */
+  connections = 0;
+
   connect = (_url: string, protocol: string): Socket => {
     this.protocol = protocol;
+    this.connections++;
+    this.transport = undefined;
+    this.parts = [];
     const socket: Socket = {
       binaryType: "",
       readyState: 1,
@@ -33,7 +39,8 @@ export class Enclave {
       onopen: null,
       onmessage: null,
       onclose: null,
-      send: (data) => queueMicrotask(() => this.take(data)),
+      // What a socket that was replaced still had to send is not the new channel's.
+      send: (data) => queueMicrotask(() => this.client === socket && this.take(data)),
       close: () => {
         (socket as { readyState: number }).readyState = CLOSED;
       },
