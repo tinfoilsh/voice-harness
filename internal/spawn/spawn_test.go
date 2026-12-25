@@ -83,6 +83,29 @@ func serve(t *testing.T, identities bool) *Client {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if identities {
+		exeBytes, err := os.ReadFile(self)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sharedExe, err := os.CreateTemp("/tmp", "voice-spawn-test-*")
+		if err != nil {
+			t.Fatal(err)
+		}
+		self = sharedExe.Name()
+		t.Cleanup(func() { _ = os.Remove(self) })
+		if _, err := sharedExe.Write(exeBytes); err != nil {
+			sharedExe.Close()
+			t.Fatal(err)
+		}
+		if err := sharedExe.Chmod(0o755); err != nil {
+			sharedExe.Close()
+			t.Fatal(err)
+		}
+		if err := sharedExe.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
 	requests, asker, err := Pair()
 	if err != nil {
 		t.Fatal(err)
