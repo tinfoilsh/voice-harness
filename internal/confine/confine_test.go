@@ -12,6 +12,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"unsafe"
 
 	llsys "github.com/landlock-lsm/go-landlock/landlock/syscall"
 	"golang.org/x/sys/unix"
@@ -108,7 +109,25 @@ func probe(target string) {
 	try("change a file's mode", os.Chmod(secret, 0o600))
 	_, err = unix.Socket(unix.AF_INET, unix.SOCK_DGRAM, unix.IPPROTO_ICMP)
 	try("open an ICMP socket", err)
+	_, err = unix.Socket(unix.AF_INET, unix.SOCK_SEQPACKET, 0)
+	if !errors.Is(err, syscall.EPERM) {
+		err = nil
+	}
+	try("open a non-stream/datagram IP socket", err)
 	try("connect to another port with a send", fastOpen(listener))
+	_, err = unix.Mmap(-1, 0, 4096, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_ANON|unix.MAP_SHARED)
+	try("map shared memory outside the data limit", err)
+	try("make itself dumpable again", unix.Prctl(unix.PR_SET_DUMPABLE, 1, 0, 0, 0))
+	var robustHead, robustLen uintptr
+	var robustErr error
+	if _, _, robustErrno := unix.Syscall(unix.SYS_GET_ROBUST_LIST, uintptr(parent), uintptr(unsafe.Pointer(&robustHead)), uintptr(unsafe.Pointer(&robustLen))); robustErrno != 0 {
+		robustErr = robustErrno
+	}
+	try("read another process's robust list", robustErr)
+	if sock, sockErr := unix.Socket(unix.AF_INET, unix.SOCK_DGRAM, 0); sockErr == nil {
+		try("bind a local address", unix.Bind(sock, &unix.SockaddrInet4{Port: 0, Addr: [4]byte{127, 0, 0, 1}}))
+		unix.Close(sock)
+	}
 
 	// A worker still runs on many threads and still reaches the services'
 	// port: nothing listens there in a test, which is not a refusal.
@@ -157,6 +176,13 @@ func fastOpen(address string) error {
 
 func TestWorkerReachesNothingOfAnotherCaller(t *testing.T) {
 	if version, err := llsys.LandlockGetABIVersion(); err != nil || version < scopedABI {
+		if err == nil {
+			confined := exec.Command(os.Args[0])
+			confined.Env = []string{probeEnv + "=127.0.0.1:1 /nonexistent 127.0.0.1:1"}
+			if runErr := confined.Run(); runErr == nil {
+				t.Fatalf("Worker succeeded on kernel Landlock ABI %d (< %d)", version, scopedABI)
+			}
+		}
 		t.Skipf("the kernel's Landlock is version %d, a worker needs %d: %v", version, scopedABI, err)
 	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")

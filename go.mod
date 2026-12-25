@@ -4,7 +4,6 @@ go 1.27.5
 
 require (
 	github.com/coder/websocket v1.8.15
-	github.com/elastic/go-seccomp-bpf v1.6.0
 	github.com/flynn/noise v1.1.0
 	github.com/landlock-lsm/go-landlock v0.11.2
 	github.com/tinfoilsh/tinfoil-go v0.18.3

@@ -159,8 +159,8 @@ func superviseFront(self string, arguments []string, keyFile, router string, bes
 		return 1
 	}
 	owner, known := info.Sys().(*syscall.Stat_t)
-	if !known || owner.Uid == 0 {
-		slog.Error("the session key must belong to a user other than root, as whom the front runs", "file", keyFile)
+	if !known || owner.Uid == 0 || owner.Gid == 0 {
+		slog.Error("the session key must belong to a user and group other than root, as whom the front runs", "file", keyFile)
 		return 1
 	}
 	requests, asker, err := spawn.Pair()
@@ -171,7 +171,7 @@ func superviseFront(self string, arguments []string, keyFile, router string, bes
 	process := exec.Command(self, append([]string{frontCommand}, arguments...)...)
 	process.Stdout, process.Stderr = os.Stdout, os.Stderr
 	process.ExtraFiles = []*os.File{asker}
-	process.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: owner.Uid, Gid: owner.Gid}}
+	process.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: owner.Uid, Gid: owner.Gid, Groups: []uint32{}}}
 	if err := process.Start(); err != nil {
 		slog.Error("start the front", "error", err)
 		return 1
