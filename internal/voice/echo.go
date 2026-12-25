@@ -152,34 +152,41 @@ func echoRuns(words, spoken []string) (echo []bool, held int) {
 	return echo, 0
 }
 
+// hushLocked notes that a reply is no longer being played, and since when.
+// Session.mu is held.
+func (r *reply) hushLocked() {
+	if r.audible {
+		r.audible, r.quiet = false, time.Now()
+	}
+}
+
 // overhears notes, as a turn's speech begins, the reply it may hold the echo
 // of and where that reply's audio was then: from there on the microphone
-// may pick up the reply's own words. The reply is the one being played, or
-// the one that stopped being played at most echoTail before the speech
-// began: of that one the microphone may still hear what was played from
-// echoTail before the speech on. Session.hearing is held.
-func (s *Session) overhears(audible bool) {
-	hear := &s.ear
-	r := hear.played
+// may pick up the reply's own words. The reply is the session's latest, r,
+// while it is being played or when it stopped being played at most echoTail
+// before the speech began: of such a reply the microphone may still hear
+// what was played from echoTail before the speech on. Session.hearing is
+// held.
+func (s *Session) overhears(r *reply) {
 	if r == nil {
 		return
 	}
 	// The turn's speech began this long ago, with its padding.
-	began := time.Duration(hear.position-hear.segmentAt) * windowDuration
+	began := time.Duration(s.ear.position-s.ear.segmentAt) * windowDuration
 	since := began + echoLag
-	if !audible {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !r.audible {
 		// The reply had then been quiet for this long.
-		quiet := time.Since(hear.playedLast) - began
-		if quiet > echoTail {
+		quiet := time.Since(r.quiet) - began
+		if r.quiet.IsZero() || quiet > echoTail {
 			return
 		}
 		since = echoLag + echoTail - quiet
 	}
-	s.mu.Lock()
 	if t := s.turn; t != nil && t.echoes == nil {
 		t.echoes, t.echoFrom = r, r.heardLocked()-int(since*OutputSampleRate/time.Second)
 	}
-	s.mu.Unlock()
 }
 
 // replied returns the words the reply a turn may hold the echo of has said

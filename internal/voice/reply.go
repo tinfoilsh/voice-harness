@@ -112,10 +112,12 @@ type reply struct {
 	clientSetVoice bool
 	// The client reports when playback starts and where it ends. In between
 	// the reply is audible, and its position follows the clock.
-	audioSamples    int
-	played          int
-	audible         bool
-	audibleSince    time.Time
+	audioSamples int
+	played       int
+	audible      bool
+	audibleSince time.Time
+	// quiet is when the reply was last heard to stop being played.
+	quiet           time.Time
 	onset           int
 	playbackStarted bool
 	// asked is set once the reply is to be stopped.
@@ -337,7 +339,7 @@ func (s *Session) run(r *reply) {
 	running := r.status == statusRunning
 	played := r.heardLocked()
 	r.played = played
-	r.audible = false
+	r.hushLocked()
 	s.mu.Unlock()
 	if !running {
 		return
@@ -744,7 +746,8 @@ func (s *Session) interruptLocked(r *reply, reason string) {
 	r.status = statusStopping
 	estimate := r.heardLocked()
 	// Stop the playback clock while waiting for the player's exact position.
-	r.played, r.audible = estimate, false
+	r.played = estimate
+	r.hushLocked()
 	s.mu.Unlock()
 	r.cancel()
 	if r.settings.textOnly() {
@@ -789,7 +792,8 @@ func samplesPerRune(chunks []*speech.Chunk) float64 {
 // all that was sent.
 func (s *Session) finish(r *reply, status, reason string, played int, source string) {
 	s.mu.Lock()
-	r.status, r.audible = status, false
+	r.status = status
+	r.hushLocked()
 	played = max(0, min(played, r.audioSamples))
 	r.played = played
 	perRune := samplesPerRune(r.chunks)

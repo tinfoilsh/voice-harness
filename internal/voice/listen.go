@@ -49,10 +49,6 @@ type ear struct {
 	from  int
 	// sending: the segment under way goes to the recognizer.
 	sending bool
-	// played is the reply that was being played when audio last came with
-	// one, and playedLast when that was.
-	played     *reply
-	playedLast time.Time
 	// last is when the latest window was heard, and idle fires when no audio
 	// has come for a while.
 	last time.Time
@@ -160,9 +156,6 @@ func (s *Session) heard(probability float32, window []byte) {
 	audible := running && r.audible
 	interruptions := s.settings.Interruptions
 	s.mu.Unlock()
-	if audible {
-		hear.played, hear.playedLast = r, time.Now()
-	}
 	if interruptions == InterruptionsOff && audible {
 		// Half-duplex: the microphone is ignored while a reply is played,
 		// for speakers without echo cancellation.
@@ -188,7 +181,7 @@ func (s *Session) heard(probability float32, window []byte) {
 	for _, event := range events {
 		switch event {
 		case speechConfirmed:
-			s.overhears(audible)
+			s.overhears(r)
 			s.speechStarted(hear.segmentAt, audible && (interruptions == InterruptionsAnySpeech || interruptions == InterruptionsIntentional), r)
 		case segmentKept:
 			hear.sending = false

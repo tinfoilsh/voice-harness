@@ -751,7 +751,7 @@ func (s *Session) playback(event ClientEvent) {
 			r.markLocked("playback_started")
 		}
 	default:
-		r.audible = false
+		r.hushLocked()
 	}
 	s.mu.Unlock()
 	switch event.Type {

@@ -574,15 +574,13 @@ func TestAReplysLastWordsHeardOnceItEndedAreNoTurn(t *testing.T) {
 				up := &stubUpstream{transcripts: []string{"A lighthouse keeper."}, turns: []stubTurn{{text: "Yes, a keeper."}}}
 				c, response := talking(t, up, "")
 				time.Sleep(heardLater)
-				// The microphone is open while the reply is played, and
-				// hears nothing yet.
-				c.stream(clip(t, 0, firstSpeechAt/2))
+				// A client need not send the microphone while it plays.
 				c.send(ClientPlaybackStopped, ClientEvent{ResponseID: response})
 				if done := c.wait(ServerResponseDone, 1, response).Response; done.Status != StatusCompleted {
 					t.Fatalf("reply %+v", done)
 				}
 				time.Sleep(tc.after)
-				c.stream(clip(t, firstSpeechAt/2, firstSpeechEnd))
+				c.stream(clip(t, 0, firstSpeechEnd))
 				time.Sleep(2 * time.Second)
 				if said := c.next(ServerTranscriptCompleted, 2); said.Transcript != tc.said {
 					t.Fatalf("the turn: %+v", said)
