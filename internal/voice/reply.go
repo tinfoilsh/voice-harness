@@ -228,7 +228,7 @@ func (s *Session) startReply(item *Item, spoken bool, own *Settings) {
 		r.item = s.items[len(s.items)-1].ID
 	}
 	detection := settings.Audio.Input.TurnDetection
-	r.room = s.room(settings.Respond, item)
+	r.room = s.room(settings, item)
 	r.askAddressed = spoken && r.room
 	if spoken && detection != nil && detection.Type == TurnSemantic {
 		silence := eagerness[detection.Eagerness]

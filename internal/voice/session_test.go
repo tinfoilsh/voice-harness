@@ -1882,6 +1882,24 @@ func TestAFewWordsInAnotherVoiceDoNotMakeAGroup(t *testing.T) {
 	}
 }
 
+func TestTwoPeopleMakeAGroupOnlyWhereSpeakersAreToldApart(t *testing.T) {
+	// A client supplies the turns of two people, and the session itself
+	// tells no speakers apart: it goes on answering every turn.
+	up := &stubUpstream{decide: byName, turns: []stubTurn{{text: "Good night."}}}
+	c := newClient(t, up, `{"respond":"auto"}`)
+	for _, speaker := range []string{"Ada", "Ben"} {
+		words := "Are you still coming tonight?"
+		c.send(ClientItemCreate, ClientEvent{Item: &Item{Type: ItemMessage, Role: RoleUser, Content: []Content{{
+			Type: ContentInputAudio, Transcript: words, Segments: []Segment{{Speaker: speaker, Text: words, End: 1}},
+		}}}})
+	}
+	c.say(up, "See you both tomorrow then.")
+	c.playAll(1)
+	if c.count(ServerResponseSkipped) != 0 || askedWhoseTurn(up.judged()[0]) {
+		t.Fatalf("a session that tells no speakers apart answered as a room: %v, asked %+v", c.types(), up.judged()[0].Questions)
+	}
+}
+
 func TestADeploymentNamesTheSettingsItsSessionsStartWith(t *testing.T) {
 	plain, err := SettingsFrom("")
 	if err != nil || plain.Respond != RespondAlways || plain.Interruptions != InterruptionsAnySpeech {

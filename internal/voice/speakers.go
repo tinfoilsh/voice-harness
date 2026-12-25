@@ -64,13 +64,15 @@ func severalSpeakers(items []Item) bool {
 }
 
 // room reports whether only turns meant for the assistant are answered: as
-// respond says, and with RespondAuto from the turn on, item or one before
-// it, with which the session has heard two people. Session.mu is held.
-func (s *Session) room(respond string, item *Item) bool {
-	if respond != RespondAuto {
-		return respond == RespondWhenAddressed
+// settings.Respond says, and with RespondAuto from the turn on, item or one
+// before it, with which a session that tells speakers apart has heard two
+// people. The turns a client supplied with their speakers count as heard.
+// Session.mu is held.
+func (s *Session) room(settings Settings, item *Item) bool {
+	if settings.Respond != RespondAuto {
+		return settings.Respond == RespondWhenAddressed
 	}
-	if !s.company {
+	if !s.company && settings.Audio.Input.Diarization != nil {
 		turns := s.items
 		if item != nil {
 			turns = append(slices.Clip(turns), *item)
