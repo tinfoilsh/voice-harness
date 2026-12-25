@@ -33,11 +33,12 @@ const OPEN_MS = 30_000;
 /** The most bytes of one event, as the harness bounds the events it takes. */
 const MAX_EVENT_BYTES = 8 << 20;
 /** How long a session that is opened again after its connection was lost may take to open. */
-const RETURN_OPEN_MS = 5_000;
+const RETURN_OPEN_MS = 4_000;
 /**
  * How long the connection waits before it tries a second time to open a lost
  * session again; the first try is made at once. Each wait after is twice the
- * one before, up to RETURN_MAX_WAIT_MS.
+ * one before, up to RETURN_MAX_WAIT_MS. Three tries so end within fifteen
+ * seconds of the loss.
  */
 const RETURN_WAIT_MS = 1_000;
 const RETURN_MAX_WAIT_MS = 4_000;
@@ -53,8 +54,11 @@ const CLOSED = new Map([
 ]);
 const CLOSED_OTHERWISE = "the connection to the harness closed";
 
-/** The harness refused a session: opening it again would be refused too. */
-class Refused extends Error {}
+/**
+ * The network took a connection or would not carry one. Any other failure
+ * is the harness's word or a broken channel, and is not tried again.
+ */
+class Lost extends Error {}
 
 /** The id and format of the session key in the enclave's verified attestation. */
 export const SESSION_KEY_ID = "voice-session";
@@ -114,7 +118,8 @@ export interface ConnectionOptions {
    * the settings of the lost one and the conversation the harness had
    * reported (its `conversation.item.done` events), and `onEvent` is called
    * with its `session.created`. A reply that was under way is gone, and so
-   * is what was said while the connection was away.
+   * is what was said while the connection was away. A session the harness
+   * ended or refuses, and one whose channel is broken, is not opened again.
    */
   returns?: number;
   /** Called with true when the session is lost and is being opened again, and with false once it is back. */
@@ -195,10 +200,9 @@ export class VoiceConnection {
     socket.onclose = ({ code }) => {
       if (this.socket !== socket) return;
       const why = CLOSED.get(code ?? 0) ?? CLOSED_OTHERWISE;
-      if (code === REFUSED_CODE) this.end(new Refused(why));
-      else this.end(new Error(why), true);
+      this.end(code === REFUSED_CODE ? new Error(why) : new Lost(why));
     };
-    const deadline = setTimeout(() => this.end(new Error("the session took too long to open")), openMs);
+    const deadline = setTimeout(() => this.end(new Lost("the session took too long to open")), openMs);
     try {
       await this.until(() => opened || undefined);
       const handshake = Handshake.initiator({
@@ -217,7 +221,7 @@ export class VoiceConnection {
       let first: ServerEvent | undefined;
       while (!first) first = this.unseal(await this.until(() => this.inbox.shift()));
       if (first.type !== "session.created") {
-        throw new Refused(first.type === "error" ? first.error.message : "the harness did not start the session");
+        throw new Error(first.type === "error" ? first.error.message : "the harness did not start the session");
       }
       if (late) this.write({ type: "session.update", session: { instructions } });
       for (const session of this.updates) this.write({ type: "session.update", session });
@@ -260,7 +264,7 @@ export class VoiceConnection {
         return;
       } catch (failure) {
         error = failure instanceof Error ? failure : new Error(String(failure));
-        if (error instanceof Refused) break;
+        if (!(error instanceof Lost)) break;
       }
     }
     this.returning = false;
@@ -289,10 +293,13 @@ export class VoiceConnection {
     try {
       for (const event of events) {
         if (this.ready) this.write(event);
-        if (event.type === "session.update" && event.session && this.options.returns) this.updates.push(event.session);
+        // A copy: the page may go on changing what it passed.
+        if (event.type === "session.update" && event.session && this.options.returns) {
+          this.updates.push(JSON.parse(JSON.stringify(event.session)) as SessionUpdate);
+        }
       }
     } catch (error) {
-      this.end(error instanceof Error ? error : new Error(String(error)), true);
+      this.end(error instanceof Error ? error : new Error(String(error)));
     }
   }
 
@@ -312,10 +319,10 @@ export class VoiceConnection {
   }
 
   /**
-   * Ends the session, or what is opening it. One the network took, lost, is
-   * opened again when the options ask for that.
+   * Ends the session, or what is opening it. One the network took is opened
+   * again when the options ask for that.
    */
-  private end(error?: Error, lost = false): void {
+  private end(error?: Error): void {
     if (this.closed) return;
     if (!this.ready) {
       this.failure = error ?? new Error("the session was closed while it opened");
@@ -323,7 +330,7 @@ export class VoiceConnection {
       return;
     }
     clearInterval(this.refresh);
-    if (error && lost && this.options.returns) {
+    if (error instanceof Lost && this.options.returns) {
       void this.comeBack(error);
       return;
     }
@@ -335,8 +342,8 @@ export class VoiceConnection {
   /** Seals one event into as many messages as it needs. */
   private write(event: ClientEvent): void {
     const socket = this.socket;
-    if (!socket || !this.transport || socket.readyState !== OPEN) throw new Error(CLOSED_OTHERWISE);
-    if (socket.bufferedAmount > MAX_BUFFERED_BYTES) throw new Error("the network stopped taking the session's events");
+    if (!socket || !this.transport || socket.readyState !== OPEN) throw new Lost(CLOSED_OTHERWISE);
+    if (socket.bufferedAmount > MAX_BUFFERED_BYTES) throw new Lost("the network stopped taking the session's events");
     const text = encoder.encode(JSON.stringify(event));
     const data = new Uint8Array(Math.ceil(text.length / PAD_BYTES) * PAD_BYTES).fill(PAD_BYTE);
     data.set(text);

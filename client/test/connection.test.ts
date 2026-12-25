@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { sessionKey, VoiceConnection } from "../src/connection.js";
 import type { ServerEvent, SessionUpdate } from "../src/protocol.js";
-import { BUSY, CREATED, Enclave, FRAME_BYTES, settle } from "./enclave.js";
+import { BUSY, CREATED, Enclave, FRAME_BYTES, REFUSED, settle } from "./enclave.js";
 
 async function open(
   enclave: Enclave,
@@ -231,7 +231,9 @@ describe("a VoiceConnection that comes back", () => {
   it("opens the session again with the settings and the conversation of the lost one", async () => {
     const enclave = new Enclave();
     const { connection, events, closed, away } = await returning(enclave, 2);
-    connection.send({ type: "session.update", session: { audio: { output: { speed: 1.2 } } } });
+    const pace = { audio: { output: { speed: 1.2 } } };
+    connection.send({ type: "session.update", session: pace });
+    pace.audio.output.speed = 2;
     enclave.emit({ type: "conversation.item.done", item: ASKED });
     enclave.emit({ type: "conversation.item.done", item: REPLY });
     enclave.emit({ type: "conversation.item.done", item: { ...ASKED, id: "item-3" } });
@@ -331,6 +333,22 @@ describe("a VoiceConnection that comes back", () => {
     await expect.poll(() => refused.closed.map((error) => error?.message)).toEqual(["the ticket is unknown"]);
     expect(refusing.connections).toBe(2);
     expect(refused.away).toEqual([true]);
+
+    // Nor is one whose handshake the harness refuses, or whose channel is broken.
+    for (const [fails, why] of [
+      [(enclave: Enclave) => enclave.close(REFUSED), "the harness refused the handshake"],
+      [(enclave: Enclave) => enclave.text("not sealed"), "the harness sent a message that is not sealed"],
+    ] as const) {
+      const enclave = new Enclave();
+      const { closed, away } = await returning(enclave, 3);
+      const sent = enclave.wire.length;
+      enclave.close(1006);
+      while (enclave.wire.length === sent) await settle();
+      fails(enclave);
+      await expect.poll(() => closed.map((error) => error?.message)).toEqual([why]);
+      expect(enclave.connections).toBe(2);
+      expect(away).toEqual([true]);
+    }
   });
 
   it("ends without an error when its page closes it while it is away", async () => {

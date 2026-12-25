@@ -39,7 +39,8 @@ export class Enclave {
       onopen: null,
       onmessage: null,
       onclose: null,
-      send: (data) => queueMicrotask(() => this.take(data)),
+      // What a socket that was replaced still had to send is not the new channel's.
+      send: (data) => queueMicrotask(() => this.client === socket && this.take(data)),
       close: () => {
         (socket as { readyState: number }).readyState = CLOSED;
       },
