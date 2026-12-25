@@ -487,11 +487,9 @@ func (s *Session) finishTurn(t *turn) {
 	s.mu.Lock()
 	echo, _ := t.echoed(text)
 	s.mu.Unlock()
-	if echo > 0 {
-		// The reply's own words, which the microphone picked up, are not
-		// the caller's.
-		text = strings.Join(strings.Fields(text)[echo:], wordSeparator)
-	}
+	// The reply's own words, which the microphone picked up, are not the
+	// caller's.
+	text = unechoed(text, echo)
 	if text == "" {
 		// Nothing was said: the turn is no part of the conversation.
 		s.emit(ServerEvent{Type: ServerTranscriptCompleted, ItemID: t.item})
@@ -666,19 +664,19 @@ func (s *Session) partial(delta string) {
 	t.partial += delta
 	heard.arrivals = append(heard.arrivals, arrival{bytes: len(strings.TrimSpace(t.partial)), samples: heard.samples, late: heard.ended})
 	said := strings.TrimSpace(strings.Join(append(slices.Clone(t.texts), strings.TrimSpace(t.partial)), " "))
-	words := len(strings.Fields(said))
 	// The reply's own words, which the microphone picked up, are not the
 	// caller's. While every word so far may be such an echo, none is passed
 	// on, stops the reply or needs a verdict.
 	echo, pending := t.echoed(said)
-	if echo > 0 {
-		said = strings.Join(strings.Fields(said)[echo:], wordSeparator)
-	}
+	said = unechoed(said, echo)
+	// Words that turn out to be an echo are no longer counted as judged.
+	words := len(strings.Fields(said))
+	t.judgedWords = min(t.judgedWords, words)
 	if t.echoes != nil && !t.told {
 		switch {
 		case pending:
 			t.held += delta
-		case echo > 0:
+		case echo != nil:
 			delta = said
 		default:
 			delta = t.held + delta

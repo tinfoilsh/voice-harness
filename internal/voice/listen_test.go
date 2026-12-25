@@ -8,6 +8,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/tinfoilsh/voice-harness/internal/speech"
 )
 
 // The clip is synthetic speech: "I would like to know" from 320 to 1856 ms,
@@ -442,6 +444,136 @@ func TestATurnThatIsOnlyAReplysEchoIsNoTurn(t *testing.T) {
 	})
 }
 
+func TestStretchesOfAReplyInATurnAreItsEcho(t *testing.T) {
+	const story = "Once upon a time there was a lighthouse keeper."
+	// A turn that overheard the whole story.
+	heard := &turn{echoes: &reply{chunks: []*speech.Chunk{{Text: story, Samples: OutputSampleRate, Complete: true}}, played: OutputSampleRate}}
+	for said, own := range map[string]string{
+		// The reply's echo, as a recognizer may give it back: from a word
+		// of it on, short of the first word's beginning, a letter off.
+		story: "",
+		"upon a time there was a lighthouse keeper. Which lighthouse?": "Which lighthouse?",
+		"pon a time there was. Which lighthouse?":                      "Which lighthouse?",
+		"upon a time there was a lighthouses keeper":                   "",
+		"Once upon a time - there was, a lighthouse keeper ... Why?":   "Why?",
+		// A word that is not the reply's stays the caller's, and the echo
+		// around it is gone.
+		"Once upon a time their was a lighthouse keeper":   "their",
+		"Wants upon a time there was a lighthouse keeper":  "Wants",
+		"Stop! upon a time there was a lighthouse keeper":  "Stop!",
+		"Once upon a time no wait was a lighthouse keeper": "no wait",
+		// The caller's own words, though the reply holds them: too few in a
+		// row, in another order, or after more words than an echo is
+		// misheard by.
+		"Lighthouse keeper?":                     "Lighthouse keeper?",
+		"Was there a keeper?":                    "Was there a keeper?",
+		"A time? Once?":                          "A time? Once?",
+		"Tell me again upon a time there was":    "Tell me again upon a time there was",
+		"Upon a time, you said. A time of what?": "you said. A time of what?",
+		"The lighthouse keepers of old":          "The lighthouse keepers of old",
+	} {
+		echo, _ := heard.echoed(said)
+		if got := unechoed(said, echo); got != own {
+			t.Errorf("of %q the caller's words are %q, not %q", said, got, own)
+		}
+	}
+	// Words that may still become an echo are held back, and no others.
+	for said, held := range map[string]bool{
+		"Once": true, "Once up": true, "pon a": true, "Once upon a time there": true,
+		"Stop": false, "Once more": false, "Once upon a time their": false, "": false,
+	} {
+		if _, whole := heard.echoed(said); whole != held {
+			t.Errorf("%q held back: %v, not %v", said, whole, held)
+		}
+	}
+}
+
+func TestAnEchoThatBeginsInsideAWordIsNotTheCallersWords(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		// The microphone picks the reply up inside its second word, and the
+		// caller then asks about it.
+		up := &stubUpstream{
+			transcripts: []string{"pon a time there was a lighthouse keeper. Which lighthouse?"},
+			turns:       []stubTurn{{text: "The old one."}},
+		}
+		c, response := talking(t, up, "")
+		time.Sleep(heardLater)
+		told := c.count(ServerTranscriptDelta)
+		c.stream(clip(t, 0, 1200))
+		c.next(ServerPlaybackDuck, 1)
+		for _, word := range []string{"pon", " a", " time", " th", "ere"} {
+			c.recognizes(up, word)
+		}
+		synctest.Wait()
+		if c.count(ServerPlaybackClear) != 0 || c.count(ServerTranscriptDelta) != told {
+			t.Fatalf("the reply's own words stopped it, or were passed on: %v", c.types())
+		}
+		c.recognizes(up, " was a lighthouse keeper. Which")
+		c.wait(ServerPlaybackClear, 1, response)
+		if heard := c.next(ServerTranscriptDelta, told+1); heard.Delta != "Which" {
+			t.Fatalf("the caller's first word came as %q", heard.Delta)
+		}
+		played := int(heardLater.Milliseconds())
+		c.send(ClientPlaybackCleared, ClientEvent{ResponseID: response, AudioEndMS: &played})
+		c.stream(clip(t, 1200, firstSpeechEnd))
+		c.playAll(2)
+		if said := c.next(ServerTranscriptCompleted, 2); said.Transcript != "Which lighthouse?" {
+			t.Fatalf("the turn: %+v", said)
+		}
+	})
+}
+
+func TestACallersWordBeforeAnEchoIsHeardAtOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		up := &stubUpstream{transcripts: []string{"Stop! upon a time there was a lighthouse keeper."}, turns: []stubTurn{{text: "Stopping."}}}
+		c, response := talking(t, up, "")
+		time.Sleep(heardLater)
+		told := c.count(ServerTranscriptDelta)
+		c.stream(clip(t, 0, 1200))
+		c.recognizes(up, "Stop!")
+		c.wait(ServerPlaybackClear, 1, response)
+		if heard := c.next(ServerTranscriptDelta, told+1); heard.Delta != "Stop!" {
+			t.Fatalf("the caller's word came as %q", heard.Delta)
+		}
+		played := int(heardLater.Milliseconds())
+		c.send(ClientPlaybackCleared, ClientEvent{ResponseID: response, AudioEndMS: &played})
+		// The microphone goes on hearing the reply until it is cleared.
+		c.recognizes(up, " upon a time there was")
+		c.stream(clip(t, 1200, firstSpeechEnd))
+		c.playAll(2)
+		if said := c.next(ServerTranscriptCompleted, 2); said.Transcript != "Stop!" {
+			t.Fatalf("the turn: %+v", said)
+		}
+		if got := c.history(); len(got) != 4 || got[2] != "user:Stop!" || got[3] != "assistant:Stopping." {
+			t.Fatalf("history %q", got)
+		}
+	})
+}
+
+func TestAWordSaidAfterAnEchoInsideATurnIsJudged(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		up := &stubUpstream{decide: meant("stop"), transcripts: []string{"their was a lighthouse keeper stop"}, turns: []stubTurn{{text: "Stopping."}}}
+		c, response := talking(t, up, onlyMeant)
+		time.Sleep(heardLater)
+		c.stream(clip(t, 0, 1200))
+		// A word of the reply's echo that was misheard, then more of the
+		// echo: its words are judged as the caller's until they are told.
+		for _, word := range []string{"their", " was", " a", " lighthouse", " keeper"} {
+			c.recognizes(up, word)
+			synctest.Wait()
+		}
+		if c.count(ServerPlaybackClear) != 0 {
+			t.Fatalf("the reply's echo stopped it: %v", c.types())
+		}
+		// The caller's word is judged as it comes, not at the turn's end.
+		c.recognizes(up, " stop")
+		synctest.Wait()
+		if c.count(ServerPlaybackClear) != 1 || c.next(ServerPlaybackClear, 1).ResponseID != response {
+			t.Fatalf("the caller's word did not stop the reply: %v", c.types())
+		}
+	})
+}
+
 func TestAFewWordsOfAReplyAreTheCallersOwn(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		up := &stubUpstream{transcripts: []string{"Lighthouse keeper?"}, turns: []stubTurn{{text: "Yes, a keeper."}}}
@@ -540,7 +672,7 @@ func TestEchoDoesNotVoteForTheCallersSpeaker(t *testing.T) {
 		samples: samplesIn((echoWords+1)*wordDuration + segmentSilence),
 		spoke:   &Voices{Frames: frames},
 	}
-	parts := spokenSegments(&turn{segments: []*segment{heard}}, echoWords)
+	parts := spokenSegments(&turn{segments: []*segment{heard}}, []bool{true, true, true, false})
 	want := []Segment{{Speaker: "Speaker 2", Text: "stop!", Start: 3, End: 4}}
 	if !slices.Equal(parts, want) {
 		t.Fatalf("caller after echo: %+v", parts)

@@ -1,9 +1,11 @@
 package voice
 
 import (
+	"slices"
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/tinfoilsh/voice-harness/internal/speech"
 )
@@ -19,6 +21,17 @@ const (
 	// is an estimate. Words the reply said earlier are the caller's when the
 	// caller says them: an answer that repeats the end of a question.
 	echoLag = 300 * time.Millisecond
+	// echoStrays is how many words that are not the reply's may stand before
+	// a stretch of its echo, at a turn's start or after an earlier stretch.
+	// The recognizer mishears a word of an echo now and then, and a caller
+	// may say a word over one: such words stay the caller's.
+	echoStrays = 2
+	// clippedLetters is how many letters are left, at least, of a word whose
+	// beginning a turn's audio cut off. nearLetters is how long a word is,
+	// at least, for one that differs from it by a letter to be the same word
+	// as the recognizer heard it.
+	clippedLetters = 3
+	nearLetters    = 5
 )
 
 // plainWords returns the words of a text as they are compared with those of
@@ -42,6 +55,100 @@ func plain(word string) string {
 	}, word)
 }
 
+// alike reports that a word a turn holds is the word a reply said, as a
+// recognizer may give it back: the same, a letter apart when it is long, or
+// short of its beginning when it is the turn's first, whose audio starts
+// where the speech was found.
+func alike(heard, said string, first bool) bool {
+	if heard == said {
+		return true
+	}
+	if first && utf8.RuneCountInString(heard) >= clippedLetters && strings.HasSuffix(said, heard) {
+		return true
+	}
+	return max(utf8.RuneCountInString(heard), utf8.RuneCountInString(said)) >= nearLetters && letterApart(heard, said)
+}
+
+// letterApart reports that two words differ by one letter that is another,
+// left out or added.
+func letterApart(a, b string) bool {
+	long, short := []rune(a), []rune(b)
+	if len(long) < len(short) {
+		long, short = short, long
+	}
+	if len(long)-len(short) > 1 {
+		return false
+	}
+	at := 0
+	for at < len(short) && long[at] == short[at] {
+		at++
+	}
+	if len(long) == len(short) {
+		return slices.Equal(long[at+1:], short[at+1:])
+	}
+	return slices.Equal(long[at+1:], short[at:])
+}
+
+// echoRun returns the longest stretch of a reply's words that a turn's words
+// repeat from their first on, one after the other, and where in the reply's
+// words it begins: the earliest of the longest.
+func echoRun(words, spoken []string, first bool) (start, length int) {
+	for from := range spoken {
+		run := 0
+		for run < len(words) && from+run < len(spoken) && alike(words[run], spoken[from+run], first && run == 0) {
+			run++
+		}
+		if run > length {
+			start, length = from, run
+		}
+	}
+	return start, length
+}
+
+// mayBecomeEcho reports that a turn's words so far all repeat a reply's, one
+// after the other, where the last may be a word a delta ended inside of: the
+// words that follow will tell whose they are.
+func mayBecomeEcho(words, spoken []string, first bool) bool {
+	last := len(words) - 1
+	for from := range spoken {
+		run := 0
+		for run < len(words) && from+run < len(spoken) && alike(words[run], spoken[from+run], first && run == 0) {
+			run++
+		}
+		if run == len(words) || run == last && from+run < len(spoken) && strings.HasPrefix(spoken[from+run], words[last]) {
+			return true
+		}
+	}
+	return false
+}
+
+// echoRuns tells which of a turn's words are the echo of a reply that said
+// the words spoken while the turn was heard: stretches of echoWords words at
+// least that repeat the reply's, each later in the reply than the one
+// before, with at most echoStrays other words before each. Those other
+// words are the caller's, and so is everything from the first stretch of
+// more of them on. whole reports that every word so far is such an echo or
+// may become one, however few they are.
+func echoRuns(words, spoken []string) (echo []bool, whole bool) {
+	echo = make([]bool, len(words))
+	strays := 0
+	for at, own := 0, 0; at < len(words) && own <= echoStrays; {
+		start, length := echoRun(words[at:], spoken, at == 0)
+		if length < echoWords {
+			if strays == 0 && mayBecomeEcho(words[at:], spoken, at == 0) {
+				return echo, true
+			}
+			at, own, strays = at+1, own+1, strays+1
+			continue
+		}
+		for index := at; index < at+length; index++ {
+			echo[index] = true
+		}
+		at, own, spoken = at+length, 0, spoken[start+length:]
+	}
+	return echo, len(words) > 0 && strays == 0 && !slices.Contains(echo, false)
+}
+
 // overhears notes the reply that is being played as a turn's speech begins,
 // and where the reply's audio was then: from there on the microphone may
 // pick up the reply's own words. Session.hearing is held.
@@ -54,15 +161,12 @@ func (s *Session) overhears(r *reply) {
 	s.mu.Unlock()
 }
 
-// echoed returns how many of a turn's words, from the first, are the echo of
-// the reply that was being played when its speech began: they repeat, one
-// after the other, what the reply has said since, and are echoWords at least.
-// whole reports that every word so far repeats the reply, however few they
-// are: the words that follow will tell whose they are. Session.mu is held.
-func (t *turn) echoed(said string) (count int, whole bool) {
+// replied returns the words the reply a turn may hold the echo of has said
+// since the turn's speech began, as they are compared. Session.mu is held.
+func (t *turn) replied() []string {
 	r := t.echoes
 	if r == nil {
-		return 0, false
+		return nil
 	}
 	chunks := make([]speech.Chunk, len(r.chunks))
 	var text strings.Builder
@@ -78,7 +182,18 @@ func (t *turn) echoed(said string) (count int, whole bool) {
 		return min(len(spoken), len(plainWords(speech.HeardText(chunks, played, 0, perRune).Text)))
 	}
 	from := saidBy(t.echoFrom)
-	spoken = spoken[from:max(from, saidBy(until))]
+	return spoken[from:max(from, saidBy(until))]
+}
+
+// echoed tells which of the words a turn holds, as strings.Fields cuts them,
+// are the echo of the reply it may have overheard, see echoRuns. It is nil
+// when none is. whole reports that every word so far is that reply's echo or
+// may become it. Session.mu is held.
+func (t *turn) echoed(said string) (echo []bool, whole bool) {
+	spoken := t.replied()
+	if len(spoken) == 0 {
+		return nil, false
+	}
 	// at is where each word that is compared stands among those said.
 	var words []string
 	var at []int
@@ -88,24 +203,33 @@ func (t *turn) echoed(said string) (count int, whole bool) {
 			words, at = append(words, word), append(at, index)
 		}
 	}
-	run := 0
-	for start := range spoken {
-		length := 0
-		for length < len(words) && start+length < len(spoken) && words[length] == spoken[start+length] {
-			length++
-		}
-		// A delta may end inside a word. Hold that prefix, but never
-		// count the incomplete word as a match in a final transcript.
-		if length == len(words)-1 && start+length < len(spoken) && strings.HasPrefix(spoken[start+length], words[length]) {
-			whole = true
-		}
-		run = max(run, length)
+	runs, whole := echoRuns(words, spoken)
+	if !slices.Contains(runs, true) {
+		return nil, whole
 	}
-	switch {
-	case run < echoWords:
-		return 0, whole || run > 0 && run == len(words)
-	case run == len(words):
-		return len(fields), true
+	// A mark that is no word goes with the word before it, or with the
+	// first word when it stands before every word.
+	echo = make([]bool, len(fields))
+	for word, field := 0, 0; field < len(fields); field++ {
+		if word+1 < len(at) && at[word+1] <= field {
+			word++
+		}
+		echo[field] = runs[word]
 	}
-	return at[run], whole
+	return echo, whole
+}
+
+// unechoed returns what a turn holds without the words that are a reply's
+// echo.
+func unechoed(said string, echo []bool) string {
+	if echo == nil {
+		return said
+	}
+	var own []string
+	for index, field := range strings.Fields(said) {
+		if !echo[index] {
+			own = append(own, field)
+		}
+	}
+	return strings.Join(own, wordSeparator)
 }
