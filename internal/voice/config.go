@@ -117,6 +117,9 @@ func DefaultSettings() Settings {
 // defaults, with those the deployment names laid over them as the session
 // object of a session.update does, or the defaults alone when it names none.
 func SettingsFrom(deployment string) (Settings, error) {
+	if deployment != "" && !json.Valid([]byte(deployment)) {
+		return Settings{}, errors.New("the deployment's settings are not one JSON object")
+	}
 	update, err := parseUpdate(json.RawMessage(deployment))
 	if err != nil {
 		return Settings{}, err

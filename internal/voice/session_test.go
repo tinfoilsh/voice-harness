@@ -1910,7 +1910,7 @@ func TestADeploymentNamesTheSettingsItsSessionsStartWith(t *testing.T) {
 		t.Fatalf("a deployment's own settings: respond %q, interruptions %q, name %q: %v", own.Respond, own.Interruptions, own.AssistantName, err)
 	}
 	// What a session.update would refuse, a deployment is refused too.
-	for _, refused := range []string{`{"respond":"sometimes"}`, `{"no_such_setting":1}`, `respond=auto`} {
+	for _, refused := range []string{`{"respond":"sometimes"}`, `{"no_such_setting":1}`, `respond=auto`, `{"respond":"auto"} and more`} {
 		if _, err := SettingsFrom(refused); err == nil {
 			t.Errorf("the settings %s were taken", refused)
 		}
