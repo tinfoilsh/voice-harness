@@ -109,6 +109,8 @@ func probe(target string) {
 	try("change a file's mode", os.Chmod(secret, 0o600))
 	_, err = unix.Socket(unix.AF_INET, unix.SOCK_DGRAM, unix.IPPROTO_ICMP)
 	try("open an ICMP socket", err)
+	_, err = unix.Socket(unix.AF_INET, unix.SOCK_SEQPACKET, 0)
+	try("open a non-stream/datagram IP socket", err)
 	try("connect to another port with a send", fastOpen(listener))
 	_, err = unix.Mmap(-1, 0, 4096, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_ANON|unix.MAP_SHARED)
 	try("map shared memory outside the data limit", err)
