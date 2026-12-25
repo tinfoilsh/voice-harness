@@ -1665,6 +1665,17 @@ func TestTurnsOfSeveralSpeakersNameThem(t *testing.T) {
 	if instructions := deref(up.requests[0].Messages[0].Content); !strings.HasSuffix(instructions, speakerInstructions) {
 		t.Fatalf("the reply model was not told about the labels: %q", instructions)
 	}
+	// Who said what also goes with each of the user's messages part by part,
+	// by the speakers' numbers, and a typed one is a part of no speaker.
+	asked := up.requests[2].Messages
+	told := [][]SpokenPart{asked[1].Spoken, asked[2].Spoken, asked[3].Spoken, asked[5].Spoken}
+	if !slices.EqualFunc(told, [][]SpokenPart{
+		{{Speaker: 2, Text: "Hello there."}}, nil,
+		{{Speaker: 1, Text: "What time is it?"}, {Speaker: 2, Text: "About noon?"}},
+		{{Text: "A typed question"}},
+	}, slices.Equal) {
+		t.Fatalf("the messages' parts by speaker: %+v", told)
+	}
 	if heard := up.diarizer.appended; heard != 3*640 {
 		t.Fatalf("the diarizer got %d bytes of the three stretches", heard)
 	}
@@ -1793,6 +1804,43 @@ func TestAClientNamesTheSpeakersOfTurnsItSupplies(t *testing.T) {
 	c.playAll(1)
 	if read := content(up.requests[0].Messages[1:]); !slices.Equal(read, []string{"user:Ada: Is it late?\nBen: Not yet."}) {
 		t.Fatalf("the model read %q", read)
+	}
+	// A speaker with a name has no number.
+	if parts := up.requests[0].Messages[1].Spoken; !slices.Equal(parts, []SpokenPart{{Name: "Ada", Text: "Is it late?"}, {Name: "Ben", Text: "Not yet."}}) {
+		t.Fatalf("the parts of the named speakers: %+v", parts)
+	}
+}
+
+func TestSpokenPartsOfTurnsThatFollowEachOtherAreOneMessages(t *testing.T) {
+	turn := func(parts ...Segment) Item {
+		var words []string
+		for _, part := range parts {
+			words = append(words, part.Text)
+		}
+		return Item{Type: ItemMessage, Role: RoleUser,
+			Content: []Content{{Type: ContentInputAudio, Transcript: strings.Join(words, wordSeparator), Segments: parts}}}
+	}
+	messages := chatMessages([]Item{
+		turn(Segment{Speaker: speakerName(2), Text: "Are you coming?"}),
+		turn(Segment{Speaker: speakerName(1), Text: "Yes."}, Segment{Text: "Soon."}),
+	}, true, true)
+	if len(messages) != 1 || deref(messages[0].Content) != "Speaker 2: Are you coming?\nSpeaker 1: Yes.\nSoon." ||
+		!slices.Equal(messages[0].Spoken, []SpokenPart{{Speaker: 2, Text: "Are you coming?"}, {Speaker: 1, Text: "Yes."}, {Text: "Soon."}}) {
+		t.Fatalf("the two turns as one message: %+v", messages)
+	}
+	// A session that does not tell speakers apart sends no parts.
+	if plain := chatMessages([]Item{turn(Segment{Text: "Hello."})}, false, false); plain[0].Spoken != nil {
+		t.Fatalf("parts without speakers told apart: %+v", plain[0].Spoken)
+	}
+}
+
+func TestASpeakersNumberIsReadOnlyFromItsOwnLabel(t *testing.T) {
+	for label, number := range map[string]int{
+		speakerName(1): 1, speakerName(12): 12, "Speaker 0": 0, "Speaker 02": 0, "Speaker 2 ": 0, "Speaker two": 0, "Ada": 0, "": 0,
+	} {
+		if got := speakerNumber(label); got != number {
+			t.Errorf("the number of %q: %d, not %d", label, got, number)
+		}
 	}
 }
 

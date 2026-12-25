@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -75,9 +76,19 @@ type chatChunk struct {
 	} `json:"usage"`
 }
 
+// unspoken is the messages as a language model takes them: in the chat
+// completions format alone, without what was heard part by part.
+func unspoken(messages []voice.Message) []voice.Message {
+	plain := slices.Clone(messages)
+	for index := range plain {
+		plain[index].Spoken = nil
+	}
+	return plain
+}
+
 // Chat asks for a reply: of the enclave's own service when it has one, with
-// the session's metadata and the voice the reply is spoken with, and else of
-// the router's language model.
+// the session's metadata, the voice the reply is spoken with and what was
+// heard part by part, and else of the router's language model.
 func (c *caller) Chat(ctx context.Context, request voice.ChatRequest, delta func(voice.ChatDelta)) (voice.ChatResult, error) {
 	body := chatBody{
 		Model: request.Model, Messages: request.Messages, Stream: true, StreamOptions: chatStreamOptions{IncludeUsage: true},
@@ -86,6 +97,8 @@ func (c *caller) Chat(ctx context.Context, request voice.ChatRequest, delta func
 	own := c.service.responder != ""
 	if own {
 		body.Metadata, body.Audio = request.Metadata, &chatAudio{Output: request.Voice}
+	} else {
+		body.Messages = unspoken(request.Messages)
 	}
 	payload, err := json.Marshal(body)
 	if err != nil {

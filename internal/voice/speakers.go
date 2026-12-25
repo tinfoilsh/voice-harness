@@ -82,10 +82,26 @@ func (s *Session) room(settings Settings, item *Item) bool {
 	return s.company
 }
 
+// speakerPrefix starts the label of a speaker the diarizer tells apart.
+const speakerPrefix = "Speaker "
+
 // speakerName is the label of a speaker the diarizer tells apart, counted
 // from 1 in the order they were first heard.
 func speakerName(speaker int) string {
-	return "Speaker " + strconv.Itoa(speaker)
+	return speakerPrefix + strconv.Itoa(speaker)
+}
+
+// speakerNumber is the number in a label that speakerName wrote, and 0 for
+// any other label: a name a client gave, or none. A client that gives a
+// speaker such a label names that numbered speaker, as the label reads to
+// the language model.
+func speakerNumber(label string) int {
+	digits, numbered := strings.CutPrefix(label, speakerPrefix)
+	number, err := strconv.Atoi(digits)
+	if !numbered || err != nil || number < 1 || speakerName(number) != label {
+		return 0
+	}
+	return number
 }
 
 // spokenWord is a word of a segment, where it is in the segment's audio in
@@ -268,6 +284,24 @@ func spokenSegments(t *turn, echo int) []Segment {
 // seconds is where a sample of the client's audio is, to the millisecond.
 func seconds(sample int) float64 {
 	return math.Round(float64(sample)*1000/InputSampleRate) / 1000
+}
+
+// spokenParts is a spoken turn as an enclave's own service takes it when
+// speakers are told apart: the words of each part with its speaker's number,
+// or name when the label is not a number's, or the turn's words as one part
+// of no known speaker when it has no parts.
+func spokenParts(item Item) []SpokenPart {
+	if len(item.Content) == 0 || len(item.Content[0].Segments) == 0 {
+		return []SpokenPart{{Text: item.text()}}
+	}
+	parts := make([]SpokenPart, len(item.Content[0].Segments))
+	for index, part := range item.Content[0].Segments {
+		parts[index] = SpokenPart{Speaker: speakerNumber(part.Speaker), Text: part.Text}
+		if parts[index].Speaker == 0 {
+			parts[index].Name = part.Speaker
+		}
+	}
+	return parts
 }
 
 // spokenLines is a spoken turn as the language model reads it when speakers
