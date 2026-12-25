@@ -1817,6 +1817,71 @@ func TestATurnWaitsOnlyBrieflyForItsSpeakers(t *testing.T) {
 	})
 }
 
+// byItself has a session that tells speakers apart answer a group only when
+// addressed, once it has heard one.
+const byItself = `{"respond":"auto","audio":{"input":{"diarization":{}}}}`
+
+// askedWhoseTurn reports whether the decision model was asked if a turn was
+// meant for the assistant.
+func askedWhoseTurn(judged DecisionRequest) bool {
+	return slices.ContainsFunc(judged.Questions, func(q Question) bool { return q.Name == questionAddressed })
+}
+
+func TestASessionAnswersOnlyWhatIsMeantForItOnceItHasHeardTwoPeople(t *testing.T) {
+	up := &stubUpstream{
+		decide: byName, turns: []stubTurn{{text: "Canberra."}, {text: "Nobody asked me."}, {text: "Three hours."}},
+		voices: []Voices{voiceOf(0), voiceOf(1), voiceOf(0)},
+	}
+	c := newClient(t, up, byItself)
+	// One person alone is answered whatever they say, and nobody is asked
+	// whether they meant the assistant.
+	c.say(up, "What is the capital of Australia?")
+	c.playAll(1)
+	if askedWhoseTurn(up.judged()[0]) {
+		t.Fatalf("one person alone was judged as in a room: %+v", up.judged()[0].Questions)
+	}
+	room := fmt.Sprintf(roomInstructions, DefaultAssistantName, "")
+	if instructions := deref(up.requests[0].Messages[0].Content); strings.Contains(instructions, room) {
+		t.Fatalf("one person alone was answered as a room is: %q", instructions)
+	}
+
+	// The turn in which a second person says a whole line is itself left
+	// unanswered when it is not meant for the assistant.
+	c.say(up, "Are you still coming for dinner tonight?")
+	if skipped := c.next(ServerResponseSkipped, 1); skipped.Reason != SkippedNotAddressed || *skipped.Judgment.Addressed != testNo || !askedWhoseTurn(up.judged()[1]) {
+		t.Fatalf("the second person's line was skipped as %+v with %+v", skipped, skipped.Judgment)
+	}
+	if c.count(ServerResponseCreated) != 1 {
+		t.Fatalf("talk between two people was answered: %v", c.types())
+	}
+
+	// From then on a turn meant for the assistant is answered, as for a room.
+	c.say(up, DefaultAssistantName+", how far is it?")
+	c.playAll(2)
+	if second := c.next(ServerResponseCreated, 2).Response; *second.Judgment.Addressed != testYes {
+		t.Fatalf("the question to the assistant was judged %+v", second.Judgment)
+	}
+	if instructions := deref(up.requests[len(up.requests)-1].Messages[0].Content); !strings.Contains(instructions, room) {
+		t.Fatalf("the group was not answered as a room is: %q", instructions)
+	}
+}
+
+func TestAFewWordsInAnotherVoiceDoNotMakeAGroup(t *testing.T) {
+	up := &stubUpstream{
+		decide: byName, turns: []stubTurn{{text: "Canberra."}, {text: "Good night."}},
+		voices: []Voices{voiceOf(0), voiceOf(1)},
+	}
+	c := newClient(t, up, byItself)
+	c.say(up, "What is the capital of Australia?")
+	c.playAll(1)
+	// Three words that the diarizer gives another voice are still answered.
+	c.say(up, "See you tomorrow.")
+	c.playAll(2)
+	if c.count(ServerResponseSkipped) != 0 || askedWhoseTurn(up.judged()[1]) {
+		t.Fatalf("three words in another voice made a group: %v, asked %+v", c.types(), up.judged()[1].Questions)
+	}
+}
+
 func TestTheDecisionModelReadsLinesWithoutTheirSpeakers(t *testing.T) {
 	up := &stubUpstream{
 		decide: byName, turns: []stubTurn{{text: "Unheard."}, {text: "It is noon."}},

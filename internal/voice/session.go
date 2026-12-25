@@ -54,6 +54,9 @@ type Session struct {
 	owners  []*segment
 	reply   *reply
 	replies int
+	// company is set once a session that answers with RespondAuto has heard
+	// two people: from then on it answers what is meant for the assistant.
+	company bool
 	// continued counts the spoken turns at the end of the conversation that
 	// a reply nobody heard has answered: the next turn goes on from them.
 	continued int

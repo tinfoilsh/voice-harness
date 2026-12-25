@@ -99,11 +99,14 @@ const (
 	IncludeMetrics  = "response.metrics"
 )
 
-// When the assistant answers a spoken turn.
+// When the assistant answers a spoken turn. RespondAuto answers each one
+// until a session that tells speakers apart has heard two people, and from
+// then on as RespondWhenAddressed does.
 const (
 	RespondAlways        = "always"
 	RespondWhenAddressed = "when_addressed"
 	RespondOnRequest     = "on_request"
+	RespondAuto          = "auto"
 )
 
 // What stops a reply that is being played.
