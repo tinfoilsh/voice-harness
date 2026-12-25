@@ -82,14 +82,14 @@ type turn struct {
 	judging     bool
 	judgedWords int
 	// echoes is the reply that was being played when the turn's speech
-	// began, and echoFrom where its audio was shortly before: the microphone
-	// may have picked up the reply's words from there on. held is what the
-	// recognizer sent of the turn while every word of it may be such an
-	// echo, and told is set once the turn's words are passed on.
+	// began, or shortly before, and echoFrom where its audio was then: the
+	// microphone may have picked up the reply's words from there on. shown
+	// is what was passed on of the turn's words so far, and echoing is set
+	// while every word of it is such an echo or may become one.
 	echoes   *reply
 	echoFrom int
-	held     string
-	told     bool
+	shown    string
+	echoing  bool
 }
 
 // segment is a stretch of speech whose transcript is pending.
@@ -489,7 +489,7 @@ func (s *Session) finishTurn(t *turn) {
 	s.mu.Unlock()
 	// The reply's own words, which the microphone picked up, are not the
 	// caller's.
-	text = unechoed(text, echo)
+	text = unechoed(text, echo, 0)
 	if text == "" {
 		// Nothing was said: the turn is no part of the conversation.
 		s.emit(ServerEvent{Type: ServerTranscriptCompleted, ItemID: t.item})
@@ -665,29 +665,29 @@ func (s *Session) partial(delta string) {
 	heard.arrivals = append(heard.arrivals, arrival{bytes: len(strings.TrimSpace(t.partial)), samples: heard.samples, late: heard.ended})
 	said := strings.TrimSpace(strings.Join(append(slices.Clone(t.texts), strings.TrimSpace(t.partial)), " "))
 	// The reply's own words, which the microphone picked up, are not the
-	// caller's. While every word so far may be such an echo, none is passed
-	// on, stops the reply or needs a verdict.
-	echo, pending := t.echoed(said)
-	said = unechoed(said, echo)
+	// caller's, and words that may yet become its echo are held back:
+	// neither is passed on, stops the reply or needs a verdict.
+	came := said != ""
+	echo, held := t.echoed(said)
+	said = unechoed(said, echo, held)
 	// Words that turn out to be an echo are no longer counted as judged.
 	words := len(strings.Fields(said))
 	t.judgedWords = min(t.judgedWords, words)
-	if t.echoes != nil && !t.told {
-		switch {
-		case pending:
-			t.held += delta
-		case echo != nil:
-			delta = said
-		default:
-			delta = t.held + delta
-		}
-		t.told = !pending
+	t.echoing = came && words == 0
+	tell := true
+	if t.echoes != nil {
+		// The caller's words so far are passed on from where they went on.
+		delta, tell = strings.CutPrefix(said, t.shown)
+		tell = tell && delta != ""
+	}
+	if tell {
+		t.shown = said
 	}
 	over := t.over
 	running := over != nil && over.status == statusRunning
 	// Any word stops the reply unless only words meant for the assistant do.
-	stop := running && words > 0 && !pending && s.settings.Interruptions != InterruptionsIntentional
-	judge := running && !stop && !pending && !t.judging && words >= t.judgedWords+judgeEveryWords
+	stop := running && words > 0 && s.settings.Interruptions != InterruptionsIntentional
+	judge := running && !stop && !t.judging && words >= t.judgedWords+judgeEveryWords
 	if stop {
 		t.over = nil
 	}
@@ -697,7 +697,7 @@ func (s *Session) partial(delta string) {
 	}
 	item := t.item
 	s.mu.Unlock()
-	if !pending {
+	if tell {
 		s.emit(ServerEvent{Type: ServerTranscriptDelta, ItemID: item, Delta: delta})
 	}
 	if stop {

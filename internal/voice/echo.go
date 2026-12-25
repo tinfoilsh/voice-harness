@@ -131,18 +131,17 @@ func mayBecomeEcho(words, spoken []string, first bool) bool {
 // least that repeat the reply's, each later in the reply than the one
 // before, with at most echoStrays other words before each. Those other
 // words are the caller's, and so is everything from the first stretch of
-// more of them on. whole reports that every word so far is such an echo or
-// may become one, however few they are.
-func echoRuns(words, spoken []string) (echo []bool, whole bool) {
+// more of them on. held is how many words at the end may still become such
+// a stretch, however few they are: the words that follow will tell.
+func echoRuns(words, spoken []string) (echo []bool, held int) {
 	echo = make([]bool, len(words))
-	strays := 0
 	for at, own := 0, 0; at < len(words) && own <= echoStrays; {
 		start, length := echoRun(words[at:], spoken, at == 0)
 		if length < echoWords {
-			if strays == 0 && mayBecomeEcho(words[at:], spoken, at == 0) {
-				return echo, true
+			if mayBecomeEcho(words[at:], spoken, at == 0) {
+				return echo, len(words) - at
 			}
-			at, own, strays = at+1, own+1, strays+1
+			at, own = at+1, own+1
 			continue
 		}
 		for index := at; index < at+length; index++ {
@@ -150,7 +149,7 @@ func echoRuns(words, spoken []string) (echo []bool, whole bool) {
 		}
 		at, own, spoken = at+length, 0, spoken[start+length:]
 	}
-	return echo, len(words) > 0 && strays == 0 && !slices.Contains(echo, false)
+	return echo, 0
 }
 
 // overhears notes, as a turn's speech begins, the reply it may hold the echo
@@ -209,12 +208,12 @@ func (t *turn) replied() []string {
 
 // echoed tells which of the words a turn holds, as strings.Fields cuts them,
 // are the echo of the reply it may have overheard, see echoRuns. It is nil
-// when none is. whole reports that every word so far is that reply's echo or
-// may become it. Session.mu is held.
-func (t *turn) echoed(said string) (echo []bool, whole bool) {
+// when none is. held is how many of them at the end may still become that
+// reply's echo. Session.mu is held.
+func (t *turn) echoed(said string) (echo []bool, held int) {
 	spoken := t.replied()
 	if len(spoken) == 0 {
-		return nil, false
+		return nil, 0
 	}
 	// at is where each word that is compared stands among those said.
 	var words []string
@@ -225,9 +224,12 @@ func (t *turn) echoed(said string) (echo []bool, whole bool) {
 			words, at = append(words, word), append(at, index)
 		}
 	}
-	runs, whole := echoRuns(words, spoken)
+	runs, open := echoRuns(words, spoken)
+	if open > 0 {
+		held = len(fields) - at[len(words)-open]
+	}
 	if !slices.Contains(runs, true) {
-		return nil, whole
+		return nil, held
 	}
 	// A mark that is no word goes with the word before it, or with the
 	// first word when it stands before every word.
@@ -238,18 +240,19 @@ func (t *turn) echoed(said string) (echo []bool, whole bool) {
 		}
 		echo[field] = runs[word]
 	}
-	return echo, whole
+	return echo, held
 }
 
 // unechoed returns what a turn holds without the words that are a reply's
-// echo.
-func unechoed(said string, echo []bool) string {
-	if echo == nil {
+// echo, and without the held words at its end that may become it.
+func unechoed(said string, echo []bool, held int) string {
+	if echo == nil && held == 0 {
 		return said
 	}
+	fields := strings.Fields(said)
 	var own []string
-	for index, field := range strings.Fields(said) {
-		if !echo[index] {
+	for index, field := range fields[:len(fields)-held] {
+		if echo == nil || !echo[index] {
 			own = append(own, field)
 		}
 	}

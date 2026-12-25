@@ -474,17 +474,20 @@ func TestStretchesOfAReplyInATurnAreItsEcho(t *testing.T) {
 		"The lighthouse keepers of old":          "The lighthouse keepers of old",
 	} {
 		echo, _ := heard.echoed(said)
-		if got := unechoed(said, echo); got != own {
+		if got := unechoed(said, echo, 0); got != own {
 			t.Errorf("of %q the caller's words are %q, not %q", said, got, own)
 		}
 	}
-	// Words that may still become an echo are held back, and no others.
-	for said, held := range map[string]bool{
-		"Once": true, "Once up": true, "pon a": true, "Once upon a time there": true,
-		"Stop": false, "Once more": false, "Once upon a time their": false, "": false,
+	// While a turn is heard, the words at its end that may still become an
+	// echo are held back, after a word of the caller's too, and no others.
+	for said, told := range map[string]string{
+		"Once": "", "Once up": "", "pon a": "", "Once upon a time there": "",
+		"Stop": "Stop", "Stop upon a": "Stop", "Stop upon a time": "Stop", "Stop upon a chair": "Stop upon a chair",
+		"Once more": "Once more", "Once upon a time their": "their", "Once upon a time their was": "their", "": "",
 	} {
-		if _, whole := heard.echoed(said); whole != held {
-			t.Errorf("%q held back: %v, not %v", said, whole, held)
+		echo, held := heard.echoed(said)
+		if got := unechoed(said, echo, held); got != told {
+			t.Errorf("of %q so far %q is passed on, not %q", said, got, told)
 		}
 	}
 }
@@ -538,8 +541,15 @@ func TestACallersWordBeforeAnEchoIsHeardAtOnce(t *testing.T) {
 		}
 		played := int(heardLater.Milliseconds())
 		c.send(ClientPlaybackCleared, ClientEvent{ResponseID: response, AudioEndMS: &played})
-		// The microphone goes on hearing the reply until it is cleared.
-		c.recognizes(up, " upon a time there was")
+		// The microphone goes on hearing the reply until it is cleared:
+		// none of that is passed on as the caller's.
+		for _, word := range []string{" upon", " a", " time", " there", " was"} {
+			c.recognizes(up, word)
+		}
+		synctest.Wait()
+		if c.count(ServerTranscriptDelta) != told+1 {
+			t.Fatalf("the reply's echo was passed on after the caller's word: %v", c.types())
+		}
 		c.stream(clip(t, 1200, firstSpeechEnd))
 		c.playAll(2)
 		if said := c.next(ServerTranscriptCompleted, 2); said.Transcript != "Stop!" {
