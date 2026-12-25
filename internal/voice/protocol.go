@@ -22,7 +22,7 @@ const (
 // Events a client sends.
 // ProtocolRevision counts the changes to what clients and the harness say to
 // each other: it is raised with each of them.
-const ProtocolRevision = 1
+const ProtocolRevision = 2
 
 const (
 	ClientSessionUpdate = "session.update"
