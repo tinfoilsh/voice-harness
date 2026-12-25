@@ -70,6 +70,46 @@ describe("VoiceAssistant", () => {
     expect(audio.contexts.every((context) => context.closed)).toBe(true);
   });
 
+  it("lets go of the reply of a session the network took, and goes on in the one that comes back", async () => {
+    stubAudio(OUTPUT_SAMPLE_RATE);
+    const enclave = new Enclave();
+    const created = { ...CREATED, session: { ...CREATED.session, audio: { output: { speed: 1 } } } };
+    const asked = { id: "item-1", type: "message", role: "user", status: "completed", content: [{ type: "input_audio", transcript: "The capital?" }] };
+    const activities: string[] = [];
+    const away: boolean[] = [];
+    const creating = VoiceAssistant.create({
+      url: "wss://voice.example/v1/voice/realtime",
+      serverKey: enclave.key.publicKey,
+      credential: () => "token-1",
+      connect: enclave.connect,
+      returns: 1,
+      onActivity: (activity) => activities.push(activity),
+      onReturning: (returning) => away.push(returning),
+    });
+    while (enclave.received.length === 0) await settle();
+    enclave.emit(created);
+    const assistant = await creating;
+    enclave.emit({ type: "conversation.item.done", item: asked });
+    enclave.emit({ type: "response.created", response: { id: "reply-1" } });
+    expect(activities.at(-1)).toBe("thinking");
+    const before = enclave.received.length;
+
+    enclave.close(1006);
+    // The reply went with its session: the assistant no longer works on it.
+    expect(away).toEqual([true]);
+    expect(activities.at(-1)).toBe("idle");
+    while (enclave.received.length === before) await settle();
+    enclave.emit(created);
+    await expect.poll(() => away).toEqual([true, false]);
+
+    // The new session is given the conversation, and reports it as its own.
+    await expect.poll(() => enclave.received.at(-1)).toEqual({ type: "conversation.item.create", item: asked });
+    expect(assistant.items).toEqual([]);
+    enclave.emit({ type: "conversation.item.done", item: { ...asked, id: "item-9" } });
+    expect(assistant.items).toEqual([{ ...asked, id: "item-9" }]);
+    await assistant.close();
+  });
+
   it("plays replies at the device's rate, where the browser's echo canceller hears them", async () => {
     const audio = stubAudio();
     const assistant = await opened(new Enclave(), "browser");

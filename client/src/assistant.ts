@@ -16,7 +16,7 @@ export interface Tool {
 /** What the assistant is doing, for a page to show. */
 export type Activity = "idle" | "listening" | "hearing" | "thinking" | "speaking";
 
-export interface AssistantOptions extends Pick<ConnectionOptions, "url" | "serverKey" | "credential" | "connect"> {
+export interface AssistantOptions extends Pick<ConnectionOptions, "url" | "serverKey" | "credential" | "connect" | "returns" | "onReturning"> {
   /** Settings the session opens with. */
   session?: SessionUpdate;
   /** An earlier conversation to go on from: the `items` of the assistant that held it. */
@@ -125,6 +125,11 @@ export class VoiceAssistant {
       serverKey: options.serverKey,
       credential: options.credential,
       connect: options.connect,
+      returns: options.returns,
+      onReturning: (returning) => {
+        if (returning) this.lose();
+        options.onReturning?.(returning);
+      },
       session,
       onEvent: (event) => this.onEvent(event),
       onClose: (error) => {
@@ -255,6 +260,21 @@ export class VoiceAssistant {
     await this.release();
   }
 
+  /**
+   * Lets go of what a lost session was doing: its reply is over and it
+   * hears nobody. The microphone and the player stay as they are for the
+   * session that comes back.
+   */
+  private lose(): void {
+    const reply = this.reply;
+    if (reply && !reply.done) {
+      void this.silence(reply);
+      reply.done = true;
+    }
+    this.hearing = false;
+    this.rest();
+  }
+
   private async release(): Promise<void> {
     this.over = true;
     this.listening = false;
@@ -333,6 +353,13 @@ export class VoiceAssistant {
 
   private onEvent(event: ServerEvent): void {
     switch (event.type) {
+      case "session.created":
+        // A session that came back reports the conversation it was given,
+        // and counts the audio it is sent from its own start.
+        this.session = event.session;
+        this.items = [];
+        this.audioSentMs = 0;
+        break;
       case "session.updated":
         this.session = event.session;
         break;
