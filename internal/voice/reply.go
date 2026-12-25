@@ -72,6 +72,9 @@ type reply struct {
 	item   string
 	turns  int
 	latest string
+	// room has the reply written for several people, of whom not everyone
+	// speaks to the assistant: Session.room at the reply's start.
+	room bool
 	// The decision model is asked whether the turn was meant for the
 	// assistant and whether it was finished. A turn that is not is given
 	// hold to go on.
@@ -227,7 +230,8 @@ func (s *Session) startReply(item *Item, spoken bool, own *Settings) {
 		r.item = s.items[len(s.items)-1].ID
 	}
 	detection := settings.Audio.Input.TurnDetection
-	r.askAddressed = spoken && settings.Respond == RespondWhenAddressed
+	r.room = s.room(settings, item)
+	r.askAddressed = spoken && r.room
 	if spoken && detection != nil && detection.Type == TurnSemantic {
 		silence := eagerness[detection.Eagerness]
 		r.askComplete = true
@@ -362,7 +366,7 @@ func (s *Session) run(r *reply) {
 // tool before the reply is admitted.
 func (s *Session) converse(r *reply, sentences chan<- sentence) error {
 	instructions := r.settings.Instructions
-	room, label := r.settings.Respond == RespondWhenAddressed, r.settings.Audio.Input.Diarization != nil
+	room, label := r.room, r.settings.Audio.Input.Diarization != nil
 	if room {
 		unlabeled := roomUnlabeled
 		if label {

@@ -2,6 +2,7 @@ package voice
 
 import (
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -40,10 +41,67 @@ const (
 		"spoke. A label can be wrong, and a line without one could not be attributed. Never read these labels aloud."
 )
 
+// companyWords is how many words in a row a speaker has to say to count as
+// one of the people in the room: the diarizer tells voices apart word by
+// word, and a word or two can go to a voice nobody has.
+const companyWords = 4
+
+// severalSpeakers reports whether the spoken turns hold the words of two
+// people: two speakers who each said companyWords words in a row.
+func severalSpeakers(items []Item) bool {
+	heard := map[string]bool{}
+	for _, item := range items {
+		if item.Type != ItemMessage || item.Role != RoleUser || len(item.Content) == 0 {
+			continue
+		}
+		for _, part := range item.Content[0].Segments {
+			if part.Speaker != "" && len(strings.Fields(part.Text)) >= companyWords {
+				heard[part.Speaker] = true
+			}
+		}
+	}
+	return len(heard) > 1
+}
+
+// room reports whether only turns meant for the assistant are answered: as
+// settings.Respond says, and with RespondAuto from the turn on, item or one
+// before it, with which a session that tells speakers apart has heard two
+// people. The turns a client supplied with their speakers count as heard.
+// Session.mu is held.
+func (s *Session) room(settings Settings, item *Item) bool {
+	if settings.Respond != RespondAuto {
+		return settings.Respond == RespondWhenAddressed
+	}
+	if !s.company && settings.Audio.Input.Diarization != nil {
+		turns := s.items
+		if item != nil {
+			turns = append(slices.Clip(turns), *item)
+		}
+		s.company = severalSpeakers(turns)
+	}
+	return s.company
+}
+
+// speakerPrefix starts the label of a speaker the diarizer tells apart.
+const speakerPrefix = "Speaker "
+
 // speakerName is the label of a speaker the diarizer tells apart, counted
 // from 1 in the order they were first heard.
 func speakerName(speaker int) string {
-	return "Speaker " + strconv.Itoa(speaker)
+	return speakerPrefix + strconv.Itoa(speaker)
+}
+
+// speakerNumber is the number in a label that speakerName wrote, and 0 for
+// any other label: a name a client gave, or none. A client that gives a
+// speaker such a label names that numbered speaker, as the label reads to
+// the language model.
+func speakerNumber(label string) int {
+	digits, numbered := strings.CutPrefix(label, speakerPrefix)
+	number, err := strconv.Atoi(digits)
+	if !numbered || err != nil || number < 1 || speakerName(number) != label {
+		return 0
+	}
+	return number
 }
 
 // spokenWord is a word of a segment, where it is in the segment's audio in
@@ -231,6 +289,24 @@ func spokenSegments(t *turn, echo []bool) []Segment {
 // seconds is where a sample of the client's audio is, to the millisecond.
 func seconds(sample int) float64 {
 	return math.Round(float64(sample)*1000/InputSampleRate) / 1000
+}
+
+// spokenParts is a spoken turn as an enclave's own service takes it when
+// speakers are told apart: the words of each part with its speaker's number,
+// or name when the label is not a number's, or the turn's words as one part
+// of no known speaker when it has no parts.
+func spokenParts(item Item) []SpokenPart {
+	if len(item.Content) == 0 || len(item.Content[0].Segments) == 0 {
+		return []SpokenPart{{Text: item.text()}}
+	}
+	parts := make([]SpokenPart, len(item.Content[0].Segments))
+	for index, part := range item.Content[0].Segments {
+		parts[index] = SpokenPart{Speaker: speakerNumber(part.Speaker), Text: part.Text}
+		if parts[index].Speaker == 0 {
+			parts[index].Name = part.Speaker
+		}
+	}
+	return parts
 }
 
 // spokenLines is a spoken turn as the language model reads it when speakers

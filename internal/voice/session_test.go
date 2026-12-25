@@ -253,7 +253,7 @@ func newClient(t *testing.T, up *stubUpstream, settings string) *client {
 		case c.arrived <- struct{}{}:
 		default:
 		}
-	})
+	}, DefaultSettings())
 	// The tests read what the decision model found and a reply's metrics,
 	// unless they say what their session includes.
 	fields := map[string]json.RawMessage{}
@@ -499,7 +499,7 @@ func TestSessionIsAnnouncedBeforeItsServicesReport(t *testing.T) {
 
 func TestSessionHoldsItsPlaceWithTheServicesUntilItCloses(t *testing.T) {
 	up := &stubUpstream{}
-	session := NewSession(t.Context(), up, func(ServerEvent) {})
+	session := NewSession(t.Context(), up, func(ServerEvent) {}, DefaultSettings())
 	if err := session.Start([]byte(`{}`)); err != nil {
 		t.Fatal(err)
 	}
@@ -1665,6 +1665,17 @@ func TestTurnsOfSeveralSpeakersNameThem(t *testing.T) {
 	if instructions := deref(up.requests[0].Messages[0].Content); !strings.HasSuffix(instructions, speakerInstructions) {
 		t.Fatalf("the reply model was not told about the labels: %q", instructions)
 	}
+	// Who said what also goes with each of the user's messages part by part,
+	// by the speakers' numbers, and a typed one is a part of no speaker.
+	asked := up.requests[2].Messages
+	told := [][]SpokenPart{asked[1].Spoken, asked[2].Spoken, asked[3].Spoken, asked[5].Spoken}
+	if !slices.EqualFunc(told, [][]SpokenPart{
+		{{Speaker: 2, Text: "Hello there."}}, nil,
+		{{Speaker: 1, Text: "What time is it?"}, {Speaker: 2, Text: "About noon?"}},
+		{{Text: "A typed question"}},
+	}, slices.Equal) {
+		t.Fatalf("the messages' parts by speaker: %+v", told)
+	}
 	if heard := up.diarizer.appended; heard != 3*640 {
 		t.Fatalf("the diarizer got %d bytes of the three stretches", heard)
 	}
@@ -1794,6 +1805,43 @@ func TestAClientNamesTheSpeakersOfTurnsItSupplies(t *testing.T) {
 	if read := content(up.requests[0].Messages[1:]); !slices.Equal(read, []string{"user:Ada: Is it late?\nBen: Not yet."}) {
 		t.Fatalf("the model read %q", read)
 	}
+	// A speaker with a name has no number.
+	if parts := up.requests[0].Messages[1].Spoken; !slices.Equal(parts, []SpokenPart{{Name: "Ada", Text: "Is it late?"}, {Name: "Ben", Text: "Not yet."}}) {
+		t.Fatalf("the parts of the named speakers: %+v", parts)
+	}
+}
+
+func TestSpokenPartsOfTurnsThatFollowEachOtherAreOneMessages(t *testing.T) {
+	turn := func(parts ...Segment) Item {
+		var words []string
+		for _, part := range parts {
+			words = append(words, part.Text)
+		}
+		return Item{Type: ItemMessage, Role: RoleUser,
+			Content: []Content{{Type: ContentInputAudio, Transcript: strings.Join(words, wordSeparator), Segments: parts}}}
+	}
+	messages := chatMessages([]Item{
+		turn(Segment{Speaker: speakerName(2), Text: "Are you coming?"}),
+		turn(Segment{Speaker: speakerName(1), Text: "Yes."}, Segment{Text: "Soon."}),
+	}, true, true)
+	if len(messages) != 1 || deref(messages[0].Content) != "Speaker 2: Are you coming?\nSpeaker 1: Yes.\nSoon." ||
+		!slices.Equal(messages[0].Spoken, []SpokenPart{{Speaker: 2, Text: "Are you coming?"}, {Speaker: 1, Text: "Yes."}, {Text: "Soon."}}) {
+		t.Fatalf("the two turns as one message: %+v", messages)
+	}
+	// A session that does not tell speakers apart sends no parts.
+	if plain := chatMessages([]Item{turn(Segment{Text: "Hello."})}, false, false); plain[0].Spoken != nil {
+		t.Fatalf("parts without speakers told apart: %+v", plain[0].Spoken)
+	}
+}
+
+func TestASpeakersNumberIsReadOnlyFromItsOwnLabel(t *testing.T) {
+	for label, number := range map[string]int{
+		speakerName(1): 1, speakerName(12): 12, "Speaker 0": 0, "Speaker 02": 0, "Speaker 2 ": 0, "Speaker two": 0, "Ada": 0, "": 0,
+	} {
+		if got := speakerNumber(label); got != number {
+			t.Errorf("the number of %q: %d, not %d", label, got, number)
+		}
+	}
 }
 
 func TestATurnWaitsOnlyBrieflyForItsSpeakers(t *testing.T) {
@@ -1815,6 +1863,106 @@ func TestATurnWaitsOnlyBrieflyForItsSpeakers(t *testing.T) {
 			t.Fatalf("history %q", got)
 		}
 	})
+}
+
+// byItself has a session that tells speakers apart answer a group only when
+// addressed, once it has heard one.
+const byItself = `{"respond":"auto","audio":{"input":{"diarization":{}}}}`
+
+// askedWhoseTurn reports whether the decision model was asked if a turn was
+// meant for the assistant.
+func askedWhoseTurn(judged DecisionRequest) bool {
+	return slices.ContainsFunc(judged.Questions, func(q Question) bool { return q.Name == questionAddressed })
+}
+
+func TestASessionAnswersOnlyWhatIsMeantForItOnceItHasHeardTwoPeople(t *testing.T) {
+	up := &stubUpstream{
+		decide: byName, turns: []stubTurn{{text: "Canberra."}, {text: "Nobody asked me."}, {text: "Three hours."}},
+		voices: []Voices{voiceOf(0), voiceOf(1), voiceOf(0)},
+	}
+	c := newClient(t, up, byItself)
+	// One person alone is answered whatever they say, and nobody is asked
+	// whether they meant the assistant.
+	c.say(up, "What is the capital of Australia?")
+	c.playAll(1)
+	if askedWhoseTurn(up.judged()[0]) {
+		t.Fatalf("one person alone was judged as in a room: %+v", up.judged()[0].Questions)
+	}
+	room := fmt.Sprintf(roomInstructions, DefaultAssistantName, "")
+	if instructions := deref(up.requests[0].Messages[0].Content); strings.Contains(instructions, room) {
+		t.Fatalf("one person alone was answered as a room is: %q", instructions)
+	}
+
+	// The turn in which a second person says a whole line is itself left
+	// unanswered when it is not meant for the assistant.
+	c.say(up, "Are you still coming for dinner tonight?")
+	if skipped := c.next(ServerResponseSkipped, 1); skipped.Reason != SkippedNotAddressed || *skipped.Judgment.Addressed != testNo || !askedWhoseTurn(up.judged()[1]) {
+		t.Fatalf("the second person's line was skipped as %+v with %+v", skipped, skipped.Judgment)
+	}
+	if c.count(ServerResponseCreated) != 1 {
+		t.Fatalf("talk between two people was answered: %v", c.types())
+	}
+
+	// From then on a turn meant for the assistant is answered, as for a room.
+	c.say(up, DefaultAssistantName+", how far is it?")
+	c.playAll(2)
+	if second := c.next(ServerResponseCreated, 2).Response; *second.Judgment.Addressed != testYes {
+		t.Fatalf("the question to the assistant was judged %+v", second.Judgment)
+	}
+	if instructions := deref(up.requests[len(up.requests)-1].Messages[0].Content); !strings.Contains(instructions, room) {
+		t.Fatalf("the group was not answered as a room is: %q", instructions)
+	}
+}
+
+func TestAFewWordsInAnotherVoiceDoNotMakeAGroup(t *testing.T) {
+	up := &stubUpstream{
+		decide: byName, turns: []stubTurn{{text: "Canberra."}, {text: "Good night."}},
+		voices: []Voices{voiceOf(0), voiceOf(1)},
+	}
+	c := newClient(t, up, byItself)
+	c.say(up, "What is the capital of Australia?")
+	c.playAll(1)
+	// Three words that the diarizer gives another voice are still answered.
+	c.say(up, "See you tomorrow.")
+	c.playAll(2)
+	if c.count(ServerResponseSkipped) != 0 || askedWhoseTurn(up.judged()[1]) {
+		t.Fatalf("three words in another voice made a group: %v, asked %+v", c.types(), up.judged()[1].Questions)
+	}
+}
+
+func TestTwoPeopleMakeAGroupOnlyWhereSpeakersAreToldApart(t *testing.T) {
+	// A client supplies the turns of two people, and the session itself
+	// tells no speakers apart: it goes on answering every turn.
+	up := &stubUpstream{decide: byName, turns: []stubTurn{{text: "Good night."}}}
+	c := newClient(t, up, `{"respond":"auto"}`)
+	for _, speaker := range []string{"Ada", "Ben"} {
+		words := "Are you still coming tonight?"
+		c.send(ClientItemCreate, ClientEvent{Item: &Item{Type: ItemMessage, Role: RoleUser, Content: []Content{{
+			Type: ContentInputAudio, Transcript: words, Segments: []Segment{{Speaker: speaker, Text: words, End: 1}},
+		}}}})
+	}
+	c.say(up, "See you both tomorrow then.")
+	c.playAll(1)
+	if c.count(ServerResponseSkipped) != 0 || askedWhoseTurn(up.judged()[0]) {
+		t.Fatalf("a session that tells no speakers apart answered as a room: %v, asked %+v", c.types(), up.judged()[0].Questions)
+	}
+}
+
+func TestADeploymentNamesTheSettingsItsSessionsStartWith(t *testing.T) {
+	plain, err := SettingsFrom("")
+	if err != nil || plain.Respond != RespondAlways || plain.Interruptions != InterruptionsAnySpeech {
+		t.Fatalf("a deployment that names none starts with respond %q and interruptions %q: %v", plain.Respond, plain.Interruptions, err)
+	}
+	own, err := SettingsFrom(`{"respond":"auto","interruptions":"intentional"}`)
+	if err != nil || own.Respond != RespondAuto || own.Interruptions != InterruptionsIntentional || own.AssistantName != DefaultAssistantName {
+		t.Fatalf("a deployment's own settings: respond %q, interruptions %q, name %q: %v", own.Respond, own.Interruptions, own.AssistantName, err)
+	}
+	// What a session.update would refuse, a deployment is refused too.
+	for _, refused := range []string{`{"respond":"sometimes"}`, `{"no_such_setting":1}`, `respond=auto`, `{"respond":"auto"} and more`} {
+		if _, err := SettingsFrom(refused); err == nil {
+			t.Errorf("the settings %s were taken", refused)
+		}
+	}
 }
 
 func TestTheDecisionModelReadsLinesWithoutTheirSpeakers(t *testing.T) {
