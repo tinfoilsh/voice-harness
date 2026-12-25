@@ -12,6 +12,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"unsafe"
 
 	llsys "github.com/landlock-lsm/go-landlock/landlock/syscall"
 	"golang.org/x/sys/unix"
@@ -112,6 +113,9 @@ func probe(target string) {
 	_, err = unix.Mmap(-1, 0, 4096, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_ANON|unix.MAP_SHARED)
 	try("map shared memory outside the data limit", err)
 	try("make itself dumpable again", unix.Prctl(unix.PR_SET_DUMPABLE, 1, 0, 0, 0))
+	var robustHead, robustLen uintptr
+	_, _, robustErrno := unix.Syscall(unix.SYS_GET_ROBUST_LIST, uintptr(parent), uintptr(unsafe.Pointer(&robustHead)), uintptr(unsafe.Pointer(&robustLen)))
+	try("read another process's robust list", robustErrno)
 	if sock, sockErr := unix.Socket(unix.AF_INET, unix.SOCK_DGRAM, 0); sockErr == nil {
 		try("bind a local address", unix.Bind(sock, &unix.SockaddrInet4{Port: 0, Addr: [4]byte{127, 0, 0, 1}}))
 		unix.Close(sock)

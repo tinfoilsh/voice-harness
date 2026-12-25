@@ -153,8 +153,11 @@ func Worker(beside ...uint16) error {
 		rules = append(rules, landlock.ConnectTCP(port))
 	}
 	abi, err := llsys.LandlockGetABIVersion()
-	if required := requiredLandlockABI(); err != nil || abi < required {
-		return fmt.Errorf("apply Landlock: kernel ABI is %d, need at least %d: %w", abi, required, err)
+	if err != nil {
+		return fmt.Errorf("apply Landlock: get kernel ABI: %w", err)
+	}
+	if required := requiredLandlockABI(); abi < required {
+		return fmt.Errorf("apply Landlock: kernel ABI is %d, need at least %d", abi, required)
 	}
 	// Signals and abstract Unix sockets are scoped to this process as well.
 	err = landlock.V6.BestEffort().Restrict(rules...)
