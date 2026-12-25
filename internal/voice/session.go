@@ -691,6 +691,8 @@ func (s *Session) partial(delta string) {
 	if stop {
 		t.over = nil
 	}
+	// Words that the reply had itself said by now may be its echo.
+	own := judge && t.repeats(said)
 	if judge {
 		t.judging = true
 		t.judgedWords = words
@@ -704,7 +706,7 @@ func (s *Session) partial(delta string) {
 		s.askInterrupt(over, ReasonTurnDetected)
 	}
 	if judge {
-		s.tasks.Go(func() { s.judgeInterruption(t, over, said) })
+		s.tasks.Go(func() { s.judgeInterruption(t, over, said, own) })
 	}
 }
 

@@ -490,6 +490,14 @@ func TestStretchesOfAReplyInATurnAreItsEcho(t *testing.T) {
 			t.Errorf("of %q so far %q is passed on, not %q", said, got, told)
 		}
 	}
+	// Words that are all the reply's, in whatever order, may be its echo.
+	for said, own := range map[string]bool{
+		"lighthouse time": true, "pon lighthouse": true, "lighthouse pon": false, "lighthouse stop": false, "": false,
+	} {
+		if got := heard.repeats(said); got != own {
+			t.Errorf("%q all the reply's own words: %v, not %v", said, got, own)
+		}
+	}
 }
 
 func TestAnEchoThatBeginsInsideAWordIsNotTheCallersWords(t *testing.T) {
@@ -642,6 +650,32 @@ func TestWithoutAVerdictAReplysOwnWordsDoNotStopIt(t *testing.T) {
 		// A word the reply did not say stops it, as before.
 		c.recognizes(up, " stop")
 		c.wait(ServerPlaybackClear, 1, response)
+	})
+}
+
+func TestAWordTheReplySaysOnlyLaterStopsItWithoutAVerdict(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		up := &stubUpstream{}
+		c, response := telling(t, up, onlyMeant, longStory)
+		// The verdict takes its time and never comes.
+		wait := judgeWait - 50*time.Millisecond
+		up.mu.Lock()
+		up.decide = func(context.Context, DecisionRequest) (map[string]float64, error) {
+			time.Sleep(wait)
+			return nil, errors.New("the decision model is away")
+		}
+		up.mu.Unlock()
+		// The reply is in its second sentence. The caller says a word of
+		// its third, which the reply reaches while the verdict is awaited:
+		// the word was the caller's when it came.
+		time.Sleep(900 * time.Millisecond)
+		c.stream(clip(t, 0, 1200))
+		c.recognizes(up, "Sea?")
+		time.Sleep(wait + 10*time.Millisecond)
+		synctest.Wait()
+		if c.count(ServerPlaybackClear) != 1 || c.next(ServerPlaybackClear, 1).ResponseID != response {
+			t.Fatalf("a word the reply had not said yet did not stop it without a verdict: %v", c.types())
+		}
 	})
 }
 

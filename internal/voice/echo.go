@@ -274,8 +274,8 @@ func (t *turn) repeats(said string) bool {
 	if len(words) == 0 {
 		return false
 	}
-	for _, word := range words {
-		if !slices.ContainsFunc(spoken, func(replied string) bool { return alike(word, replied, false) }) {
+	for index, word := range words {
+		if !slices.ContainsFunc(spoken, func(replied string) bool { return alike(word, replied, index == 0) }) {
 			return false
 		}
 	}

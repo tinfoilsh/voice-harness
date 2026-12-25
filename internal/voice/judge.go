@@ -260,21 +260,20 @@ func (j *Judgment) interrupts() bool {
 	return j.Interruption == nil || *j.Interruption >= interruptionThreshold
 }
 
-// stoppedBy reports that the verdict on what a turn said over a reply stops
-// the reply. Words without a verdict stop it too, unless each is a word the
-// reply has itself said since the turn began: those may be its echo, and a
-// verdict that is late or missing ends no reply for them. Session.mu is held.
-func (t *turn) stoppedBy(judgment *Judgment, said string) bool {
-	return judgment.interrupts() && (judgment.Interruption != nil || !t.repeats(said))
+// stops reports that the verdict on words said over a reply stops the reply.
+// Words without a verdict stop it too, unless own says that each was a word
+// the reply had itself said when they came: those may be its echo, and a
+// verdict that is late or missing ends no reply for them.
+func (j *Judgment) stops(own bool) bool {
+	return j.interrupts() && (j.Interruption != nil || !own)
 }
 
 // judgeInterruption stops the reply a turn talks over if its words so far
-// are meant to.
-func (s *Session) judgeInterruption(t *turn, r *reply, said string) {
-	judgment := s.interruption(r, said)
+// are meant to. own says that the reply had itself said each of them.
+func (s *Session) judgeInterruption(t *turn, r *reply, said string, own bool) {
+	stops := s.interruption(r, said).stops(own)
 	s.mu.Lock()
 	t.judging = false
-	stops := t.stoppedBy(judgment, said)
 	if stops {
 		t.over = nil
 	}
@@ -292,15 +291,12 @@ func (s *Session) aside(t *turn, said string) *Judgment {
 	over := t.over
 	playing := over != nil && over.status == statusRunning && !over.asked
 	judged := s.settings.Interruptions == InterruptionsIntentional
+	own := t.repeats(said)
 	s.mu.Unlock()
 	if !playing || !judged {
 		return nil
 	}
-	judgment := s.interruption(over, said)
-	s.mu.Lock()
-	stops := t.stoppedBy(judgment, said)
-	s.mu.Unlock()
-	if !stops {
+	if judgment := s.interruption(over, said); !judgment.stops(own) {
 		return judgment
 	}
 	return nil
