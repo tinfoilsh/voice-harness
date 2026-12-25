@@ -135,8 +135,10 @@ type harness struct {
 	// is closed.
 	starts atomic.Int32
 	held   atomic.Pointer[chan struct{}]
-	// limits bound how long a session keeps its place.
-	limits worker.Limits
+	// limits bound how long a session keeps its place, and settings are
+	// what the deployment's sessions start with.
+	limits   worker.Limits
+	settings voice.Settings
 	// client opens the callers' connections, when it is not the default one.
 	client *http.Client
 	// links holds the front's end of each worker's link, in the order the
@@ -155,11 +157,18 @@ func newHarness(t *testing.T, limit int) *harness {
 // of limits.
 func newHarnessWithin(t *testing.T, limit int, limits worker.Limits) *harness {
 	t.Helper()
+	return newHarnessOf(t, limit, limits, voice.DefaultSettings())
+}
+
+// newHarnessOf is newHarnessWithin for a deployment whose sessions start
+// with settings of its own.
+func newHarnessOf(t *testing.T, limit int, limits worker.Limits, settings voice.Settings) *harness {
+	t.Helper()
 	key, err := ecdh.X25519().GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := &harness{t: t, key: key, services: &services{}, limits: limits}
+	h := &harness{t: t, key: key, services: &services{}, limits: limits, settings: settings}
 	h.front = New(key, h.startWorker, limit, 1)
 	ctx, stop := context.WithCancel(context.Background())
 	t.Cleanup(stop)
@@ -191,7 +200,7 @@ func (h *harness) startWorker() (*Worker, error) {
 			<-*held
 		}
 		if far.Send(link.Ready, nil) == nil {
-			worker.Serve(context.Background(), far, h.key.PublicKey().Bytes(), h.services.upstream, h.limits)
+			worker.Serve(context.Background(), far, h.key.PublicKey().Bytes(), h.services.upstream, h.limits, h.settings)
 		}
 	}()
 	return &Worker{Link: near, Stop: func() { far.Close() }, Gone: gone}, nil
@@ -372,6 +381,22 @@ func TestSpokenTurnsWithTheCredentialInTheChannel(t *testing.T) {
 	c.turn()
 	if used := h.services.used(); len(used) != 2 || used[0] != "Bearer "+firstKey || used[1] != "Bearer "+secondKey {
 		t.Fatalf("credentials used upstream: %q", used)
+	}
+	c.socket.Close(websocket.StatusNormalClosure, "")
+	h.awaitRunning(0)
+}
+
+func TestSessionStartsWithItsDeploymentsSettingsUntilTheCallerChangesThem(t *testing.T) {
+	settings, err := voice.SettingsFrom(`{"interruptions":"intentional","respond":"auto"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := newHarnessOf(t, 4, worker.DefaultLimits, settings)
+	c := h.open(nil)
+	c.send(start(firstKey, `{"respond":"always"}`))
+	created := c.await(voice.ServerSessionCreated).Session
+	if created.Interruptions != voice.InterruptionsIntentional || created.Respond != voice.RespondAlways || created.AssistantName != voice.DefaultAssistantName {
+		t.Fatalf("the session started with interruptions %q, respond %q and the name %q", created.Interruptions, created.Respond, created.AssistantName)
 	}
 	c.socket.Close(websocket.StatusNormalClosure, "")
 	h.awaitRunning(0)

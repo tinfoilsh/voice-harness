@@ -253,7 +253,7 @@ func newClient(t *testing.T, up *stubUpstream, settings string) *client {
 		case c.arrived <- struct{}{}:
 		default:
 		}
-	})
+	}, DefaultSettings())
 	// The tests read what the decision model found and a reply's metrics,
 	// unless they say what their session includes.
 	fields := map[string]json.RawMessage{}
@@ -499,7 +499,7 @@ func TestSessionIsAnnouncedBeforeItsServicesReport(t *testing.T) {
 
 func TestSessionHoldsItsPlaceWithTheServicesUntilItCloses(t *testing.T) {
 	up := &stubUpstream{}
-	session := NewSession(t.Context(), up, func(ServerEvent) {})
+	session := NewSession(t.Context(), up, func(ServerEvent) {}, DefaultSettings())
 	if err := session.Start([]byte(`{}`)); err != nil {
 		t.Fatal(err)
 	}
@@ -1879,6 +1879,23 @@ func TestAFewWordsInAnotherVoiceDoNotMakeAGroup(t *testing.T) {
 	c.playAll(2)
 	if c.count(ServerResponseSkipped) != 0 || askedWhoseTurn(up.judged()[1]) {
 		t.Fatalf("three words in another voice made a group: %v, asked %+v", c.types(), up.judged()[1].Questions)
+	}
+}
+
+func TestADeploymentNamesTheSettingsItsSessionsStartWith(t *testing.T) {
+	plain, err := SettingsFrom("")
+	if err != nil || plain.Respond != RespondAlways || plain.Interruptions != InterruptionsAnySpeech {
+		t.Fatalf("a deployment that names none starts with respond %q and interruptions %q: %v", plain.Respond, plain.Interruptions, err)
+	}
+	own, err := SettingsFrom(`{"respond":"auto","interruptions":"intentional"}`)
+	if err != nil || own.Respond != RespondAuto || own.Interruptions != InterruptionsIntentional || own.AssistantName != DefaultAssistantName {
+		t.Fatalf("a deployment's own settings: respond %q, interruptions %q, name %q: %v", own.Respond, own.Interruptions, own.AssistantName, err)
+	}
+	// What a session.update would refuse, a deployment is refused too.
+	for _, refused := range []string{`{"respond":"sometimes"}`, `{"no_such_setting":1}`, `respond=auto`} {
+		if _, err := SettingsFrom(refused); err == nil {
+			t.Errorf("the settings %s were taken", refused)
+		}
 	}
 }
 

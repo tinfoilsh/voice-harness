@@ -125,11 +125,11 @@ type arrival struct {
 	late    bool
 }
 
-// NewSession starts a conversation. emit receives every event for the client
-// and must not block.
-func NewSession(ctx context.Context, up Upstream, emit func(ServerEvent)) *Session {
+// NewSession starts a conversation with the settings it has until its client
+// changes them. emit receives every event for the client and must not block.
+func NewSession(ctx context.Context, up Upstream, emit func(ServerEvent), settings Settings) *Session {
 	ctx, stop := context.WithCancel(ctx)
-	s := &Session{up: up, ctx: ctx, stop: stop, flow: make(chan struct{}, 1), settings: DefaultSettings()}
+	s := &Session{up: up, ctx: ctx, stop: stop, flow: make(chan struct{}, 1), settings: settings}
 	s.emit = func(event ServerEvent) { emit(s.shown(event)) }
 	return s
 }

@@ -113,6 +113,17 @@ func DefaultSettings() Settings {
 	}
 }
 
+// SettingsFrom is the settings a deployment's sessions start with: the
+// defaults, with those the deployment names laid over them as the session
+// object of a session.update does, or the defaults alone when it names none.
+func SettingsFrom(deployment string) (Settings, error) {
+	update, err := parseUpdate(json.RawMessage(deployment))
+	if err != nil {
+		return Settings{}, err
+	}
+	return DefaultSettings().with(update)
+}
+
 // parseUpdate reads a session.update's settings. A setting this service does
 // not have is refused, so that a client learns of it.
 func parseUpdate(raw json.RawMessage) (*SettingsUpdate, error) {
