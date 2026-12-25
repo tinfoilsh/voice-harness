@@ -601,6 +601,27 @@ func TestAReplysLastWordsHeardOnceItEndedAreNoTurn(t *testing.T) {
 	}
 }
 
+func TestWordsAReplySaidBeforeATurnBeganAreTheCallersOwnThoughItEndsMeanwhile(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		up := &stubUpstream{transcripts: []string{"The sea was calm?"}, turns: []stubTurn{{text: "Like a mirror."}}}
+		c, response := telling(t, up, "", longStory)
+		// The caller speaks as the reply's last sentence ends, and the
+		// reply's end is reported before their speech is sure: its third
+		// sentence, a second before, cannot be what the microphone hears.
+		time.Sleep(3 * time.Second)
+		c.stream(clip(t, 0, firstSpeechAt+windowMS))
+		if c.count(ServerSpeechStarted) != 0 {
+			t.Fatalf("the speech was sure before the reply ended: %v", c.types())
+		}
+		c.send(ClientPlaybackStopped, ClientEvent{ResponseID: response})
+		c.stream(clip(t, firstSpeechAt+windowMS, firstSpeechEnd))
+		c.playAll(2)
+		if said := c.next(ServerTranscriptCompleted, 2); said.Transcript != "The sea was calm?" {
+			t.Fatalf("the turn: %+v", said)
+		}
+	})
+}
+
 func TestAWordSaidAfterAnEchoInsideATurnIsJudged(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		up := &stubUpstream{decide: meant("stop"), transcripts: []string{"their was a lighthouse keeper stop"}, turns: []stubTurn{{text: "Stopping."}}}

@@ -164,9 +164,9 @@ func (r *reply) hushLocked() {
 // of and where that reply's audio was then: from there on the microphone
 // may pick up the reply's own words. The reply is the session's latest, r,
 // while it is being played or when it stopped being played at most echoTail
-// before the speech began: of such a reply the microphone may still hear
-// what was played from echoTail before the speech on. Session.hearing is
-// held.
+// before the speech began: of one that had stopped by then the microphone
+// may still hear what was played from echoTail before the speech on.
+// Session.hearing is held.
 func (s *Session) overhears(r *reply) {
 	if r == nil {
 		return
@@ -177,12 +177,16 @@ func (s *Session) overhears(r *reply) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !r.audible {
-		// The reply had then been quiet for this long.
+		// The reply had then been quiet for this long, or went quiet that
+		// long after.
 		quiet := time.Since(r.quiet) - began
 		if r.quiet.IsZero() || quiet > echoTail {
 			return
 		}
-		since = echoLag + echoTail - quiet
+		since = echoLag - quiet
+		if quiet > 0 {
+			since += echoTail
+		}
 	}
 	if t := s.turn; t != nil && t.echoes == nil {
 		t.echoes, t.echoFrom = r, r.heardLocked()-int(since*OutputSampleRate/time.Second)
