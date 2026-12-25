@@ -21,6 +21,10 @@ const (
 	// is an estimate. Words the reply said earlier are the caller's when the
 	// caller says them: an answer that repeats the end of a question.
 	echoLag = 300 * time.Millisecond
+	// echoTail is how long after a reply stopped being played a turn's
+	// speech may begin and still hold the reply's last words: a loudspeaker,
+	// a wireless one above all, plays later than its client reports.
+	echoTail = time.Second
 	// echoStrays is how many words that are not the reply's may stand before
 	// a stretch of its echo, at a turn's start or after an earlier stretch.
 	// The recognizer mishears a word of an echo now and then, and a caller
@@ -149,11 +153,29 @@ func echoRuns(words, spoken []string) (echo []bool, whole bool) {
 	return echo, len(words) > 0 && strays == 0 && !slices.Contains(echo, false)
 }
 
-// overhears notes the reply that is being played as a turn's speech begins,
-// and where the reply's audio was then: from there on the microphone may
-// pick up the reply's own words. Session.hearing is held.
-func (s *Session) overhears(r *reply) {
-	since := time.Duration(s.ear.position-s.ear.segmentAt)*windowDuration + echoLag
+// overhears notes, as a turn's speech begins, the reply it may hold the echo
+// of and where that reply's audio was then: from there on the microphone
+// may pick up the reply's own words. The reply is the one being played, or
+// the one that stopped being played at most echoTail before the speech
+// began: of that one the microphone may still hear what was played from
+// echoTail before the speech on. Session.hearing is held.
+func (s *Session) overhears(audible bool) {
+	hear := &s.ear
+	r := hear.played
+	if r == nil {
+		return
+	}
+	// The turn's speech began this long ago, with its padding.
+	began := time.Duration(hear.position-hear.segmentAt) * windowDuration
+	since := began + echoLag
+	if !audible {
+		// The reply had then been quiet for this long.
+		quiet := time.Since(hear.playedLast) - began
+		if quiet > echoTail {
+			return
+		}
+		since = echoLag + echoTail - quiet
+	}
 	s.mu.Lock()
 	if t := s.turn; t != nil && t.echoes == nil {
 		t.echoes, t.echoFrom = r, r.heardLocked()-int(since*OutputSampleRate/time.Second)

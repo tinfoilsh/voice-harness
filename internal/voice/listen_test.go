@@ -550,6 +550,40 @@ func TestACallersWordBeforeAnEchoIsHeardAtOnce(t *testing.T) {
 	})
 }
 
+func TestAReplysLastWordsHeardOnceItEndedAreNoTurn(t *testing.T) {
+	for name, tc := range map[string]struct {
+		after time.Duration
+		said  string
+	}{
+		"soon after the reply ended they are its echo": {echoTail / 4, ""},
+		"later they are the caller's":                  {4 * echoTail, "A lighthouse keeper."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				up := &stubUpstream{transcripts: []string{"A lighthouse keeper."}, turns: []stubTurn{{text: "Yes, a keeper."}}}
+				c, response := talking(t, up, "")
+				time.Sleep(heardLater)
+				// The microphone is open while the reply is played, and
+				// hears nothing yet.
+				c.stream(clip(t, 0, firstSpeechAt/2))
+				c.send(ClientPlaybackStopped, ClientEvent{ResponseID: response})
+				if done := c.wait(ServerResponseDone, 1, response).Response; done.Status != StatusCompleted {
+					t.Fatalf("reply %+v", done)
+				}
+				time.Sleep(tc.after)
+				c.stream(clip(t, firstSpeechAt/2, firstSpeechEnd))
+				time.Sleep(2 * time.Second)
+				if said := c.next(ServerTranscriptCompleted, 2); said.Transcript != tc.said {
+					t.Fatalf("the turn: %+v", said)
+				}
+				if answered := c.count(ServerResponseCreated) == 2; answered != (tc.said != "") {
+					t.Fatalf("a second reply: %v, for %q: %v", answered, tc.said, c.types())
+				}
+			})
+		})
+	}
+}
+
 func TestAWordSaidAfterAnEchoInsideATurnIsJudged(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		up := &stubUpstream{decide: meant("stop"), transcripts: []string{"their was a lighthouse keeper stop"}, turns: []stubTurn{{text: "Stopping."}}}
