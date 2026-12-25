@@ -110,6 +110,40 @@ describe("VoiceAssistant", () => {
     await assistant.close();
   });
 
+  it("tells the session that came back nothing of a reply the lost one had finished", async () => {
+    const audio = stubAudio(OUTPUT_SAMPLE_RATE);
+    const enclave = new Enclave();
+    const created = { ...CREATED, session: { ...CREATED.session, audio: { output: { speed: 1 } } } };
+    const away: boolean[] = [];
+    const creating = VoiceAssistant.create({
+      url: "wss://voice.example/v1/voice/realtime",
+      serverKey: enclave.key.publicKey,
+      credential: () => "token-1",
+      connect: enclave.connect,
+      returns: 1,
+      onReturning: (returning) => away.push(returning),
+    });
+    while (enclave.received.length === 0) await settle();
+    enclave.emit(created);
+    const assistant = await creating;
+    // The harness gave up waiting for the end of the reply's playback.
+    enclave.emit({ type: "response.created", response: { id: "resp_1" } });
+    enclave.emit({ type: "response.done", response: { id: "resp_1", status: "completed" } });
+    const before = enclave.received.length;
+    enclave.close(1006);
+    while (enclave.received.length === before) await settle();
+    enclave.emit(created);
+    await expect.poll(() => away).toEqual([true, false]);
+    const sent = enclave.received.length;
+
+    // The session that came back numbers its replies from one again: a
+    // report of the old reply would pass for one of its own.
+    audio.report({ type: "drained", num: 1, played: OUTPUT_SAMPLE_RATE });
+    await settle();
+    expect(enclave.received.slice(sent)).toEqual([]);
+    await assistant.close();
+  });
+
   it("plays replies at the device's rate, where the browser's echo canceller hears them", async () => {
     const audio = stubAudio();
     const assistant = await opened(new Enclave(), "browser");

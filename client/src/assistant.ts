@@ -83,6 +83,11 @@ interface Reply {
   words: SpokenText;
   /** Characters of each item that `onSpoken` was called with. */
   reported: Map<string, number>;
+  /**
+   * The session that wrote the reply was lost. The one that came back is
+   * told nothing of its playback: it numbers its own replies from one again.
+   */
+  lost?: boolean;
 }
 
 /** What asking a session that ended for its microphone is refused with. */
@@ -267,6 +272,7 @@ export class VoiceAssistant {
    */
   private lose(): void {
     const reply = this.reply;
+    if (reply) reply.lost = true;
     if (reply && !reply.done) {
       void this.silence(reply);
       reply.done = true;
@@ -336,7 +342,7 @@ export class VoiceAssistant {
     if (!reply || reply.playing !== playing || reply.stopped) return;
     const event = report(reply);
     if (event.type === "playback.started" && !reply.done) this.setActivity("speaking");
-    this.connection.send(event);
+    if (!reply.lost) this.connection.send(event);
   }
 
   /** Tells the page the words that playback has reached, when there are more of them. */
@@ -417,7 +423,7 @@ export class VoiceAssistant {
         break;
       }
       case "playback.clear": {
-        const reply = this.reply?.id === event.response_id ? this.reply : undefined;
+        const reply = this.reply?.id === event.response_id && !this.reply.lost ? this.reply : undefined;
         void (reply ? this.silence(reply) : Promise.resolve(0)).then((played) =>
           this.connection.send({ type: "playback.cleared", response_id: event.response_id, audio_end_ms: milliseconds(played) }),
         );

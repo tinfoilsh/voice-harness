@@ -35,7 +35,11 @@ export function stubAudio(played = 0) {
       this.closed = true;
     }
   }
+  const worklets: FakeAudioWorkletNode[] = [];
   class FakeAudioWorkletNode {
+    constructor() {
+      worklets.push(this);
+    }
     readonly port = {
       onmessage: null as ((event: { data: unknown }) => void) | null,
       postMessage: ({ type, num }: { type: string; num: number }) => {
@@ -60,6 +64,10 @@ export function stubAudio(played = 0) {
     modules,
     gains,
     getUserMedia,
+    /** Tells the page what the worklet made last, the player's, reports of a reply's playback. */
+    report(data: { type: string; num: number; played: number }): void {
+      worklets.at(-1)?.port.onmessage?.({ data });
+    },
     /** Gives the page the microphone it asked for longest ago, and returns its track. */
     grant(): Track {
       const track: Track = { stop: vi.fn(), onended: null };
