@@ -10,7 +10,6 @@ import (
 	"strconv"
 
 	"github.com/landlock-lsm/go-landlock/landlock"
-	llsys "github.com/landlock-lsm/go-landlock/landlock/syscall"
 	"golang.org/x/sys/unix"
 )
 
@@ -24,11 +23,8 @@ const (
 	// oomScore makes a worker the first process to go when memory runs out.
 	oomScore = "1000"
 
-	maxThreads         = 64
-	firstWorkerUID     = 0x60000000
-	enclaveDir         = "/tinfoil"
-	enclaveLandlockABI = 6
-	minimumLandlockABI = 4
+	maxThreads     = 64
+	firstWorkerUID = 0x60000000
 )
 
 // refused are the system calls that reach other processes, start programs,
@@ -100,13 +96,6 @@ func setLimit(resource int, limit uint64) error {
 	return nil
 }
 
-func requiredLandlockABI() int {
-	if _, err := os.Stat(enclaveDir); err == nil {
-		return enclaveLandlockABI
-	}
-	return minimumLandlockABI
-}
-
 // Undumpable keeps other processes of the same user from reading this
 // process's memory and environment.
 func Undumpable() error {
@@ -152,15 +141,8 @@ func Worker(beside ...uint16) error {
 	for _, port := range beside {
 		rules = append(rules, landlock.ConnectTCP(port))
 	}
-	abi, err := llsys.LandlockGetABIVersion()
-	if err != nil {
-		return fmt.Errorf("apply Landlock: get kernel ABI: %w", err)
-	}
-	if required := requiredLandlockABI(); abi < required {
-		return fmt.Errorf("apply Landlock: kernel ABI is %d, need at least %d", abi, required)
-	}
 	// Signals and abstract Unix sockets are scoped to this process as well.
-	err = landlock.V6.BestEffort().Restrict(rules...)
+	err := landlock.V6.Restrict(rules...)
 	if err != nil {
 		return fmt.Errorf("apply Landlock: %w", err)
 	}

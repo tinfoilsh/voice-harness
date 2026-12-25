@@ -175,8 +175,15 @@ func fastOpen(address string) error {
 }
 
 func TestWorkerReachesNothingOfAnotherCaller(t *testing.T) {
-	if version, err := llsys.LandlockGetABIVersion(); err != nil || version < requiredLandlockABI() {
-		t.Skipf("the kernel's Landlock is version %d, a worker needs %d: %v", version, requiredLandlockABI(), err)
+	if version, err := llsys.LandlockGetABIVersion(); err != nil || version < scopedABI {
+		if err == nil {
+			confined := exec.Command(os.Args[0])
+			confined.Env = []string{probeEnv + "=127.0.0.1:1 /nonexistent 127.0.0.1:1"}
+			if runErr := confined.Run(); runErr == nil {
+				t.Fatalf("Worker succeeded on kernel Landlock ABI %d (< %d)", version, scopedABI)
+			}
+		}
+		t.Skipf("the kernel's Landlock is version %d, a worker needs %d: %v", version, scopedABI, err)
 	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
