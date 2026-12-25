@@ -2,6 +2,7 @@ package voice
 
 import (
 	"context"
+	"errors"
 	"os"
 	"slices"
 	"strings"
@@ -605,6 +606,34 @@ func TestAWordSaidAfterAnEchoInsideATurnIsJudged(t *testing.T) {
 		if c.count(ServerPlaybackClear) != 1 || c.next(ServerPlaybackClear, 1).ResponseID != response {
 			t.Fatalf("the caller's word did not stop the reply: %v", c.types())
 		}
+	})
+}
+
+func TestWithoutAVerdictAReplysOwnWordsDoNotStopIt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		up := &stubUpstream{transcripts: []string{"lighthouse time stop"}}
+		c, response := talking(t, up, onlyMeant)
+		up.mu.Lock()
+		up.decide = func(context.Context, DecisionRequest) (map[string]float64, error) {
+			return nil, errors.New("the decision model is away")
+		}
+		up.mu.Unlock()
+		time.Sleep(heardLater)
+		c.stream(clip(t, 0, 1200))
+		// Words of the reply, in no order of its own: the second shows that
+		// they are no echo word for word, and nothing says that they were
+		// meant to stop the reply.
+		before := len(up.judged())
+		c.recognizes(up, "lighthouse")
+		synctest.Wait()
+		c.recognizes(up, " time")
+		synctest.Wait()
+		if len(up.judged()) != before+1 || c.count(ServerPlaybackClear) != 0 {
+			t.Fatalf("after %d verdicts asked for, the reply's own words stopped it: %v", len(up.judged())-before, c.types())
+		}
+		// A word the reply did not say stops it, as before.
+		c.recognizes(up, " stop")
+		c.wait(ServerPlaybackClear, 1, response)
 	})
 }
 

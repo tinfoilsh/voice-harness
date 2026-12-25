@@ -255,3 +255,19 @@ func unechoed(said string, echo []bool) string {
 	}
 	return strings.Join(own, wordSeparator)
 }
+
+// repeats reports that a turn's words are all words the reply it may have
+// overheard has said since the turn's speech began: they may be its echo
+// though they do not follow it word for word. Session.mu is held.
+func (t *turn) repeats(said string) bool {
+	words, spoken := plainWords(said), t.replied()
+	if len(words) == 0 {
+		return false
+	}
+	for _, word := range words {
+		if !slices.ContainsFunc(spoken, func(replied string) bool { return alike(word, replied, false) }) {
+			return false
+		}
+	}
+	return true
+}

@@ -260,17 +260,26 @@ func (j *Judgment) interrupts() bool {
 	return j.Interruption == nil || *j.Interruption >= interruptionThreshold
 }
 
+// stoppedBy reports that the verdict on what a turn said over a reply stops
+// the reply. Words without a verdict stop it too, unless each is a word the
+// reply has itself said since the turn began: those may be its echo, and a
+// verdict that is late or missing ends no reply for them. Session.mu is held.
+func (t *turn) stoppedBy(judgment *Judgment, said string) bool {
+	return judgment.interrupts() && (judgment.Interruption != nil || !t.repeats(said))
+}
+
 // judgeInterruption stops the reply a turn talks over if its words so far
 // are meant to.
 func (s *Session) judgeInterruption(t *turn, r *reply, said string) {
 	judgment := s.interruption(r, said)
 	s.mu.Lock()
 	t.judging = false
-	if judgment.interrupts() {
+	stops := t.stoppedBy(judgment, said)
+	if stops {
 		t.over = nil
 	}
 	s.mu.Unlock()
-	if judgment.interrupts() && r.ctx.Err() == nil {
+	if stops && r.ctx.Err() == nil {
 		s.askInterrupt(r, ReasonTurnDetected)
 	}
 }
@@ -287,7 +296,11 @@ func (s *Session) aside(t *turn, said string) *Judgment {
 	if !playing || !judged {
 		return nil
 	}
-	if judgment := s.interruption(over, said); !judgment.interrupts() {
+	judgment := s.interruption(over, said)
+	s.mu.Lock()
+	stops := t.stoppedBy(judgment, said)
+	s.mu.Unlock()
+	if !stops {
 		return judgment
 	}
 	return nil
