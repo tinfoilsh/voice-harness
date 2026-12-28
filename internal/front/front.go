@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/ecdh"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -42,6 +43,7 @@ const (
 	reasonBusy = "the service is running as many sessions as it can"
 
 	protocolHeader = "Sec-WebSocket-Protocol"
+	maxStderrBytes = 64 << 10
 )
 
 // Worker is a process that serves one caller.
@@ -61,16 +63,29 @@ func Spawn(command string, arguments ...string) func() (*Worker, error) {
 		if err != nil {
 			return nil, err
 		}
+		stderrR, stderrW, err := os.Pipe()
+		if err != nil {
+			near.Close()
+			far.Close()
+			return nil, err
+		}
 		process := exec.Command(command, arguments...)
 		process.Env = []string{}
-		process.Stderr = os.Stderr
+		process.Stderr = stderrW
 		process.ExtraFiles = []*os.File{far}
 		err = process.Start()
 		far.Close()
+		stderrW.Close()
 		if err != nil {
+			stderrR.Close()
 			near.Close()
 			return nil, err
 		}
+		go func() {
+			defer stderrR.Close()
+			_, _ = io.Copy(os.Stderr, io.LimitReader(stderrR, maxStderrBytes))
+			_, _ = io.Copy(io.Discard, stderrR)
+		}()
 		gone := make(chan struct{})
 		go func() {
 			process.Wait()

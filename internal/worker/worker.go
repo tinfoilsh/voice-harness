@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -55,7 +56,8 @@ const (
 	// AttestLimit is how long verifying the inference router may take.
 	AttestLimit = time.Minute
 	// linkDescriptor is where a worker process finds its link to the front.
-	linkDescriptor = 3
+	linkDescriptor  = 3
+	softMemoryBytes = 768 << 20
 
 	bearer = "Bearer "
 )
@@ -114,6 +116,8 @@ type clientEvent struct {
 // of the enclave that the worker uses, and settings are what the session has
 // until its caller changes them.
 func Run(ctx context.Context, router string, beside Beside, public []byte, settings voice.Settings) error {
+	confine.CloseExtraFiles(linkDescriptor)
+	debug.SetMemoryLimit(softMemoryBytes)
 	ports, err := beside.Ports()
 	if err != nil {
 		return err
