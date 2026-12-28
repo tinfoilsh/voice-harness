@@ -1843,6 +1843,9 @@ func TestASentenceSplitBetweenSpeakersGoesWholeToOneOfThem(t *testing.T) {
 		"whole sentences stay whose they were": {
 			[]Segment{{Speaker: one, Text: "What time is it?"}, {Speaker: two, Text: "About noon."}, {Speaker: one, Text: "It costs 1.5 times more. Thanks."}},
 			[]SpokenPart{{Speaker: 1, Text: "What time is it?"}, {Speaker: 2, Text: "About noon."}, {Speaker: 1, Text: "It costs 1.5 times more. Thanks."}}},
+		"ended inside a quotation": {
+			[]Segment{{Speaker: one, Text: "He said \"stop.\" Then"}, {Speaker: two, Text: "we left (at last?) Yes."}},
+			[]SpokenPart{{Speaker: 1, Text: "He said \"stop.\""}, {Speaker: 2, Text: "Then we left (at last?) Yes."}}},
 		"with words of nobody and a name": {
 			[]Segment{{Speaker: one, Text: "Is it"}, {Text: "late already?"}, {Speaker: "Ada", Text: "No."}},
 			[]SpokenPart{{Speaker: 1, Text: "Is it late already?"}, {Name: "Ada", Text: "No."}}},
