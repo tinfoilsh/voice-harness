@@ -1992,6 +1992,11 @@ func TestADeploymentNamesTheSettingsItsSessionsStartWith(t *testing.T) {
 	if err != nil || own.Respond != RespondAuto || own.Interruptions != InterruptionsIntentional || own.AssistantName != DefaultAssistantName {
 		t.Fatalf("a deployment's own settings: respond %q, interruptions %q, name %q: %v", own.Respond, own.Interruptions, own.AssistantName, err)
 	}
+	// A deployment may name how its sessions take turns, as a client does.
+	patient, err := SettingsFrom(`{"audio":{"input":{"turn_detection":{"type":"semantic_vad","eagerness":"low","max_hold_ms":20000,"max_pause_ms":8000}}}}`)
+	if detection := patient.Audio.Input.TurnDetection; err != nil || detection == nil || detection.Type != TurnSemantic || detection.Eagerness != "low" || detection.MaxHoldMS != 20000 || detection.MaxPauseMS != 8000 {
+		t.Fatalf("a deployment's turn taking: %+v: %v", detection, err)
+	}
 	// What a session.update would refuse, a deployment is refused too.
 	for _, refused := range []string{`{"respond":"sometimes"}`, `{"no_such_setting":1}`, `respond=auto`, `{"respond":"auto"} and more`, `null`, `[]`} {
 		if _, err := SettingsFrom(refused); err == nil {
