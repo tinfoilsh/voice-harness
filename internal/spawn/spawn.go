@@ -44,7 +44,8 @@ const (
 
 	// needed are the capabilities of a spawner and no other: KILL, SETGID and
 	// SETUID, as bits of the kernel's capability sets.
-	needed = 1<<unix.CAP_KILL | 1<<unix.CAP_SETGID | 1<<unix.CAP_SETUID
+	needed         = 1<<unix.CAP_KILL | 1<<unix.CAP_SETGID | 1<<unix.CAP_SETUID
+	maxStderrBytes = 64 << 10
 )
 
 // Check reports why the calling process cannot be a spawner.
@@ -54,8 +55,8 @@ func Check() error {
 	if err := unix.Capget(&header, &sets[0]); err != nil {
 		return fmt.Errorf("read the capabilities: %w", err)
 	}
-	if os.Geteuid() != 0 || sets[0].Effective != needed || sets[1].Effective != 0 {
-		return fmt.Errorf("a user id per worker takes root with the capabilities KILL, SETGID and SETUID and no other; this is user %d with %#x", os.Geteuid(), sets[0].Effective)
+	if os.Geteuid() != 0 || sets[0].Effective != needed || sets[1].Effective != 0 || sets[0].Permitted != needed || sets[1].Permitted != 0 {
+		return fmt.Errorf("a user id per worker takes root with the capabilities KILL, SETGID and SETUID and no other; this is user %d with %#x (permitted %#x)", os.Geteuid(), sets[0].Effective, sets[0].Permitted)
 	}
 	return nil
 }
@@ -178,6 +179,12 @@ func received(rights []byte) ([]*os.File, error) {
 	return files, nil
 }
 
+func drainBoundedStderr(r *os.File) {
+	defer r.Close()
+	_, _ = io.Copy(os.Stderr, io.LimitReader(r, maxStderrBytes))
+	_, _ = io.Copy(io.Discard, r)
+}
+
 // start runs one worker with link as its end of the link to the front. The
 // worker ends when the front closes its end of the lease, and the lease
 // closes when the worker has ended. The caller closes both files.
@@ -186,25 +193,34 @@ func start(argv []string, link, leased *os.File, pool *ids, identities bool) err
 	if err != nil {
 		return err
 	}
+	stderrR, stderrW, err := os.Pipe()
+	if err != nil {
+		lease.Close()
+		return err
+	}
+	defer stderrW.Close()
 	process := exec.Command(argv[0], argv[1:]...)
 	process.Env = []string{}
-	process.Stderr = os.Stderr
+	process.Stderr = stderrW
 	process.ExtraFiles = []*os.File{link}
 	var id uint32
 	if identities {
 		if id, err = pool.take(); err != nil {
+			stderrR.Close()
 			lease.Close()
 			return err
 		}
-		process.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: id, Gid: id}}
+		process.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: id, Gid: id, Groups: []uint32{}}}
 	}
 	if err := process.Start(); err != nil {
+		stderrR.Close()
 		lease.Close()
 		if identities {
 			pool.free(id)
 		}
 		return err
 	}
+	go drainBoundedStderr(stderrR)
 	go func() {
 		// The front closed its end, or the worker ended and the lease is closed.
 		io.Copy(io.Discard, lease)
