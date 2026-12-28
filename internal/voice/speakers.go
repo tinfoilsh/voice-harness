@@ -82,6 +82,10 @@ func (s *Session) room(settings Settings, item *Item) bool {
 	return s.company
 }
 
+// sentenceClosers may follow the mark that ends a sentence, as a quotation
+// or a bracket closes after it.
+const sentenceClosers = "\"')]”’»"
+
 // speakerPrefix starts the label of a speaker the diarizer tells apart.
 const speakerPrefix = "Speaker "
 
@@ -332,7 +336,7 @@ func spokenParts(item Item) []SpokenPart {
 			}
 			said[segment.Speaker]++
 			sentence = append(sentence, word)
-			if strings.ContainsAny(word[len(word)-1:], sentenceEnds) {
+			if closed := strings.TrimRight(word, sentenceClosers); closed != "" && strings.ContainsAny(closed[len(closed)-1:], sentenceEnds) {
 				end()
 			}
 		}
