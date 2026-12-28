@@ -247,18 +247,55 @@ func seconds(sample int) float64 {
 // spokenParts is a spoken turn as an enclave's own service takes it when
 // speakers are told apart: the words of each part with its speaker's number,
 // or name when the label is not a number's, or the turn's words as one part
-// of no known speaker when it has no parts.
+// of no known speaker when it has no parts. A sentence that the turn's parts
+// split between speakers goes whole to the one who said most of its words,
+// and on a tie to the speaker of the sentence before it when that is one of
+// them: a service that shows who said what shows no sentence in two pieces.
 func spokenParts(item Item) []SpokenPart {
 	if len(item.Content) == 0 || len(item.Content[0].Segments) == 0 {
 		return []SpokenPart{{Text: item.text()}}
 	}
-	parts := make([]SpokenPart, len(item.Content[0].Segments))
-	for index, part := range item.Content[0].Segments {
-		parts[index] = SpokenPart{Speaker: speakerNumber(part.Speaker), Text: part.Text}
-		if parts[index].Speaker == 0 {
-			parts[index].Name = part.Speaker
+	var parts []SpokenPart
+	var sentence []string
+	said := map[string]int{}
+	var order []string
+	before := ""
+	end := func() {
+		if len(sentence) == 0 {
+			return
+		}
+		speaker := order[0]
+		for _, other := range order[1:] {
+			if said[other] > said[speaker] || said[other] == said[speaker] && other == before && len(parts) > 0 {
+				speaker = other
+			}
+		}
+		words := strings.Join(sentence, wordSeparator)
+		if last := len(parts) - 1; last >= 0 && before == speaker {
+			parts[last].Text += wordSeparator + words
+		} else {
+			part := SpokenPart{Speaker: speakerNumber(speaker), Text: words}
+			if part.Speaker == 0 {
+				part.Name = speaker
+			}
+			parts = append(parts, part)
+		}
+		before, sentence, order = speaker, nil, nil
+		clear(said)
+	}
+	for _, segment := range item.Content[0].Segments {
+		for _, word := range strings.Fields(segment.Text) {
+			if said[segment.Speaker] == 0 {
+				order = append(order, segment.Speaker)
+			}
+			said[segment.Speaker]++
+			sentence = append(sentence, word)
+			if strings.ContainsAny(word[len(word)-1:], sentenceEnds) {
+				end()
+			}
 		}
 	}
+	end()
 	return parts
 }
 

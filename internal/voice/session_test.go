@@ -1811,15 +1811,50 @@ func TestAClientNamesTheSpeakersOfTurnsItSupplies(t *testing.T) {
 	}
 }
 
-func TestSpokenPartsOfTurnsThatFollowEachOtherAreOneMessages(t *testing.T) {
-	turn := func(parts ...Segment) Item {
-		var words []string
-		for _, part := range parts {
-			words = append(words, part.Text)
-		}
-		return Item{Type: ItemMessage, Role: RoleUser,
-			Content: []Content{{Type: ContentInputAudio, Transcript: strings.Join(words, wordSeparator), Segments: parts}}}
+// heardTurn is a spoken turn as the session keeps it, with the parts its
+// speakers said.
+func heardTurn(parts ...Segment) Item {
+	var words []string
+	for _, part := range parts {
+		words = append(words, part.Text)
 	}
+	return Item{Type: ItemMessage, Role: RoleUser,
+		Content: []Content{{Type: ContentInputAudio, Transcript: strings.Join(words, wordSeparator), Segments: parts}}}
+}
+
+func TestASentenceSplitBetweenSpeakersGoesWholeToOneOfThem(t *testing.T) {
+	one, two := speakerName(1), speakerName(2)
+	for name, tc := range map[string]struct {
+		heard []Segment
+		parts []SpokenPart
+	}{
+		"to who said most of it": {
+			[]Segment{{Speaker: one, Text: "Tinfoil. How far is Sydney"}, {Speaker: two, Text: "from Canberra?"}},
+			[]SpokenPart{{Speaker: 1, Text: "Tinfoil. How far is Sydney from Canberra?"}}},
+		"in three pieces": {
+			[]Segment{{Speaker: one, Text: "Could you"}, {Speaker: two, Text: "tell me what"}, {Speaker: one, Text: "time it is in Paris?"}},
+			[]SpokenPart{{Speaker: 1, Text: "Could you tell me what time it is in Paris?"}}},
+		"on a tie to the speaker before": {
+			[]Segment{{Speaker: two, Text: "Hello there."}, {Speaker: one, Text: "Shall we"}, {Speaker: two, Text: "go now?"}},
+			[]SpokenPart{{Speaker: 2, Text: "Hello there. Shall we go now?"}}},
+		"on a tie at the start to who began": {
+			[]Segment{{Speaker: two, Text: "Shall we"}, {Speaker: one, Text: "go now?"}},
+			[]SpokenPart{{Speaker: 2, Text: "Shall we go now?"}}},
+		"whole sentences stay whose they were": {
+			[]Segment{{Speaker: one, Text: "What time is it?"}, {Speaker: two, Text: "About noon."}, {Speaker: one, Text: "It costs 1.5 times more. Thanks."}},
+			[]SpokenPart{{Speaker: 1, Text: "What time is it?"}, {Speaker: 2, Text: "About noon."}, {Speaker: 1, Text: "It costs 1.5 times more. Thanks."}}},
+		"with words of nobody and a name": {
+			[]Segment{{Speaker: one, Text: "Is it"}, {Text: "late already?"}, {Speaker: "Ada", Text: "No."}},
+			[]SpokenPart{{Speaker: 1, Text: "Is it late already?"}, {Name: "Ada", Text: "No."}}},
+	} {
+		if parts := spokenParts(heardTurn(tc.heard...)); !slices.Equal(parts, tc.parts) {
+			t.Errorf("a sentence %s: %+v", name, parts)
+		}
+	}
+}
+
+func TestSpokenPartsOfTurnsThatFollowEachOtherAreOneMessages(t *testing.T) {
+	turn := heardTurn
 	messages := chatMessages([]Item{
 		turn(Segment{Speaker: speakerName(2), Text: "Are you coming?"}),
 		turn(Segment{Speaker: speakerName(1), Text: "Yes."}, Segment{Text: "Soon."}),
