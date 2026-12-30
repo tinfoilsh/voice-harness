@@ -52,6 +52,9 @@ type Service struct {
 	responder string
 	access    string
 	beside    *http.Client
+	// models is the router's list of how its models take a reasoning
+	// effort, which the services made from this one share.
+	models *models
 }
 
 // Attest verifies the router enclave at host and returns a service whose
@@ -61,13 +64,13 @@ func Attest(ctx context.Context, host string) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Service{base: "https://" + host, client: unredirected(verified.Client)}, nil
+	return &Service{base: "https://" + host, client: unredirected(verified.Client), models: &models{}}, nil
 }
 
 // Unverified reaches a router at base without attestation, for tests and
 // local development.
 func Unverified(base string, client *http.Client) *Service {
-	return &Service{base: strings.TrimRight(base, "/"), client: unredirected(client)}
+	return &Service{base: strings.TrimRight(base, "/"), client: unredirected(client), models: &models{}}
 }
 
 // WithResponder returns the service with replies asked of the chat
