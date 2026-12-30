@@ -1282,6 +1282,22 @@ func TestATurnThatBreaksOffIsOverheardOnlyOnceItHadTimeToGoOn(t *testing.T) {
 	})
 }
 
+func TestATurnLeftWithoutAVerdictIsOverheardWhenItIsSkipped(t *testing.T) {
+	failing := func(context.Context, DecisionRequest) (map[string]float64, error) {
+		return nil, errors.New("the decision model is away")
+	}
+	up := &stubUpstream{decide: failing, turns: []stubTurn{{text: "Nobody asked me."}}}
+	c := newClient(t, up, inARoom)
+	c.say(up, "Did you lock the door?")
+
+	skipped := c.next(ServerResponseSkipped, 1)
+	types := c.types()
+	if skipped.Reason != SkippedNotAddressed || c.next(ServerItemOverheard, 1).ItemID != c.items()[0].ID ||
+		slices.Index(types, ServerItemOverheard) > slices.Index(types, ServerResponseSkipped) {
+		t.Fatalf("a turn without a verdict: %+v among %v", skipped, types)
+	}
+}
+
 func TestReplyIsHeldUntilTheVerdictOnItsTurn(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		verdict := make(chan float64)

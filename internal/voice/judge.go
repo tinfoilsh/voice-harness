@@ -239,6 +239,8 @@ func (s *Session) passLocked(r *reply, reason string) {
 	r.cancel()
 	close(r.decided)
 	<-r.finished
+	// A turn left unanswered for want of a verdict is taken as not said to
+	// the assistant too: nothing else tells its speaker why no reply came.
 	if reason == SkippedNotAddressed {
 		s.overhear(r)
 	}
