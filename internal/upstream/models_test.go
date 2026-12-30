@@ -126,6 +126,24 @@ func TestEffortIsSentAsBeforeWithoutTheList(t *testing.T) {
 	}
 }
 
+func TestAListThatCouldNotBeRefreshedIsAskedForAgainSoon(t *testing.T) {
+	m := &models{}
+	// Never asked for: asked for at once.
+	if wait := m.wait(); time.Since(m.asked) < wait {
+		t.Fatalf("a list never asked for waits %v", wait)
+	}
+	m.asked = time.Now().Add(-time.Second)
+	m.known, m.had = map[string]reasoning{}, time.Now()
+	if wait := m.wait(); wait != modelsFresh {
+		t.Fatalf("a list just had waits %v", wait)
+	}
+	// A refresh fails: the list in hand is kept, and asked for again soon.
+	m.asked = time.Now()
+	if wait := m.wait(); wait != modelsRetry || m.known == nil {
+		t.Fatalf("a list that could not be refreshed waits %v", wait)
+	}
+}
+
 func TestTheListIsAskedForWithoutHoldingAReply(t *testing.T) {
 	service, sent := modelRouter(t, http.StatusOK, testModels)
 	up := service.For(func() string { return testCredential }, func() {}, func() {})

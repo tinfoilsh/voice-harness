@@ -150,6 +150,15 @@ type models struct {
 	asking     bool
 }
 
+// wait is how long after the list was last asked for it is asked for again:
+// modelsFresh after it was had, modelsRetry after it could not be.
+func (m *models) wait() time.Duration {
+	if m.had.Before(m.asked) {
+		return modelsRetry
+	}
+	return modelsFresh
+}
+
 // LoadModels asks the router for its list of models, unless the list is
 // being asked for already.
 func (s *Service) LoadModels(ctx context.Context) error {
@@ -209,16 +218,13 @@ func (s *Service) listModels(ctx context.Context) (map[string]reasoning, error) 
 }
 
 // reasoningOf returns how a model takes a reasoning effort, when the list in
-// hand says. A list that is old, or missing a while after it could not be
-// had, is asked for again in the background: a reply never waits for it.
+// hand says. A list that is old is asked for again in the background, and
+// sooner when it was last asked for in vain, the list in hand kept meanwhile:
+// a reply never waits for it.
 func (c *caller) reasoningOf(model string) (reasoning, bool) {
 	m := c.service.models
 	m.mu.Lock()
-	wait := modelsRetry
-	if m.known != nil {
-		wait = modelsFresh
-	}
-	due := !m.asking && time.Since(m.asked) >= wait
+	due := !m.asking && time.Since(m.asked) >= m.wait()
 	r, found := m.known[model]
 	m.mu.Unlock()
 	if due {
