@@ -22,7 +22,7 @@ const assistant = await VoiceAssistant.create({
 await assistant.startMicrophone();
 ```
 
-Create the assistant from a click, so that the browser lets the page play audio. `serverKey` is the session key that the enclave's verified attestation endorses. `credential` returns the caller's Tinfoil API key or access token and is read again from time to time; leave it out when a relay of yours adds the key. Tools run in the page. `assistant.items` holds the conversation as the caller heard it; pass it as `items` to continue it in a new session.
+Create the assistant from a click, so that the browser lets the page play audio. `serverKey` is the session key that the enclave's verified attestation endorses. `credential` returns the caller's Tinfoil API key or access token and is read again from time to time; leave it out when a relay of yours adds the key. Tools run in the page. `assistant.items` holds the conversation as the caller heard it; pass it as `items` to continue it in a new session. With `returns: 3`, a session the network takes is opened again up to three times in a row before `onClose` is called: the new session gets the settings and the conversation of the lost one, the microphone and the player stay as they are, and `onReturning` tells the page when the session is away and when it is back. A reply that was under way is gone, and so is what was said meanwhile.
 
 A reply's words arrive ahead of its audio. `onSpoken` is called with the words that playback has reached, each time with more of them, for a page that shows a reply as it is spoken: `onSpoken: ({ item_id, text }) => show(item_id, text)`.
 

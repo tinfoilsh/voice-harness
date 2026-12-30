@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { sessionKey, VoiceConnection } from "../src/connection.js";
 import type { ServerEvent, SessionUpdate } from "../src/protocol.js";
-import { BUSY, CREATED, Enclave, FRAME_BYTES, settle } from "./enclave.js";
+import { BUSY, CREATED, Enclave, FRAME_BYTES, REFUSED, settle } from "./enclave.js";
 
 async function open(
   enclave: Enclave,
@@ -198,5 +198,180 @@ describe("VoiceConnection", () => {
     expect(() => sessionKey(undefined)).toThrow();
     expect(() => sessionKey(hex)).toThrow();
     expect(() => sessionKey(`302a300506032b6570032100${hex}`)).toThrow();
+  });
+});
+
+describe("a VoiceConnection that comes back", () => {
+  const REPLY = { id: "item-2", type: "message", role: "assistant", status: "completed", content: [{ type: "output_audio", transcript: "Canberra." }] };
+  const ASKED = { id: "item-1", type: "message", role: "user", status: "completed", content: [{ type: "input_audio", transcript: "The capital?" }] };
+
+  /** A connection that opens a lost session again up to `returns` times, and what it tells its page. */
+  async function returning(enclave: Enclave, returns: number, connect = enclave.connect) {
+    const events: ServerEvent[] = [];
+    const closed: (Error | undefined)[] = [];
+    const away: boolean[] = [];
+    const connection = new VoiceConnection({
+      url: "wss://voice.example/v1/voice/realtime",
+      serverKey: enclave.key.publicKey,
+      credential: () => "token-1",
+      session: { assistant_name: "Ada" },
+      returns,
+      onReturning: (returning) => away.push(returning),
+      onEvent: (event) => events.push(event),
+      onClose: (error) => closed.push(error),
+      connect,
+    });
+    const opening = connection.open();
+    while (enclave.received.length === 0) await settle();
+    enclave.emit(CREATED);
+    await opening;
+    return { connection, events, closed, away };
+  }
+
+  it("opens the session again with the settings and the conversation of the lost one", async () => {
+    const enclave = new Enclave();
+    const { connection, events, closed, away } = await returning(enclave, 2);
+    const pace = { audio: { output: { speed: 1.2 } } };
+    connection.send({ type: "session.update", session: pace });
+    pace.audio.output.speed = 2;
+    enclave.emit({ type: "conversation.item.done", item: ASKED });
+    enclave.emit({ type: "conversation.item.done", item: REPLY });
+    enclave.emit({ type: "conversation.item.done", item: { ...ASKED, id: "item-3" } });
+    enclave.emit({ type: "conversation.item.deleted", item_id: "item-3" });
+    await settle();
+    const before = enclave.received.length;
+
+    enclave.close(1006);
+    expect(away).toEqual([true]);
+    // What is sent while the session is away goes nowhere, but for settings.
+    connection.send({ type: "input_audio_buffer.append", audio: "AAAA" });
+    connection.send({ type: "session.update", session: { interruptions: "intentional" } });
+    while (enclave.received.length === before) await settle();
+    enclave.emit(CREATED);
+    await expect.poll(() => away).toEqual([true, false]);
+
+    expect(enclave.connections).toBe(2);
+    expect(enclave.received.slice(before)).toEqual([
+      { type: "session.update", credential: "token-1", session: { assistant_name: "Ada" } },
+      { type: "session.update", session: { audio: { output: { speed: 1.2 } } } },
+      { type: "session.update", session: { interruptions: "intentional" } },
+      { type: "conversation.item.create", item: ASKED },
+      { type: "conversation.item.create", item: REPLY },
+    ]);
+    expect(events.filter((event) => event.type === "session.created")).toHaveLength(2);
+    expect(closed).toEqual([]);
+    // The session goes on over the new connection.
+    connection.send({ type: "input_audio_buffer.commit" });
+    await expect.poll(() => enclave.received.at(-1)).toEqual({ type: "input_audio_buffer.commit" });
+  });
+
+  it("gives the session up after as many tries as it was allowed, and says why", async () => {
+    vi.useFakeTimers();
+    try {
+      const enclave = new Enclave();
+      let down = false;
+      let tries = 0;
+      const connect: typeof enclave.connect = (url, protocol) => {
+        if (!down) return enclave.connect(url, protocol);
+        tries++;
+        const socket = enclave.connect(url, protocol);
+        socket.onopen = null;
+        queueMicrotask(() => socket.onclose?.({ code: 1006 }));
+        return socket;
+      };
+      const events: ServerEvent[] = [];
+      const closed: (Error | undefined)[] = [];
+      const away: boolean[] = [];
+      const connection = new VoiceConnection({
+        url: "wss://voice.example/v1/voice/realtime",
+        serverKey: enclave.key.publicKey,
+        returns: 3,
+        onReturning: (returning) => away.push(returning),
+        onEvent: (event) => events.push(event),
+        onClose: (error) => closed.push(error),
+        connect,
+      });
+      const opening = connection.open();
+      await vi.advanceTimersByTimeAsync(20);
+      enclave.emit(CREATED);
+      await opening;
+
+      down = true;
+      enclave.close(1006);
+      // The first try is made at once, the next ones after a wait that doubles.
+      await vi.advanceTimersByTimeAsync(0);
+      expect(tries).toBe(1);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(tries).toBe(2);
+      expect(closed).toEqual([]);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(tries).toBe(3);
+      expect(closed.map((error) => error?.message)).toEqual(["the connection to the harness closed"]);
+      expect(away).toEqual([true]);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(tries).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not open again a session the harness ended or refuses", async () => {
+    const ended = new Enclave();
+    const over = await returning(ended, 2);
+    ended.emit({ type: "error", error: { type: "invalid_request_error", code: "session_ended", message: "the session is over" } });
+    expect(over.closed.map((error) => error?.message)).toEqual(["the session is over"]);
+    expect(over.away).toEqual([]);
+    expect(ended.connections).toBe(1);
+
+    // A session that comes back to a refusal is not asked for again.
+    const refusing = new Enclave();
+    const refused = await returning(refusing, 3);
+    const before = refusing.received.length;
+    refusing.close(1006);
+    while (refusing.received.length === before) await settle();
+    refusing.emit({ type: "error", error: { type: "invalid_request_error", code: "invalid_credential", message: "the ticket is unknown" } });
+    await expect.poll(() => refused.closed.map((error) => error?.message)).toEqual(["the ticket is unknown"]);
+    expect(refusing.connections).toBe(2);
+    expect(refused.away).toEqual([true]);
+
+    // Nor is one whose handshake the harness refuses, or whose channel is broken.
+    for (const [fails, why] of [
+      [(enclave: Enclave) => enclave.close(REFUSED), "the harness refused the handshake"],
+      [(enclave: Enclave) => enclave.text("not sealed"), "the harness sent a message that is not sealed"],
+    ] as const) {
+      const enclave = new Enclave();
+      const { closed, away } = await returning(enclave, 3);
+      const sent = enclave.wire.length;
+      enclave.close(1006);
+      while (enclave.wire.length === sent) await settle();
+      fails(enclave);
+      await expect.poll(() => closed.map((error) => error?.message)).toEqual([why]);
+      expect(enclave.connections).toBe(2);
+      expect(away).toEqual([true]);
+    }
+  });
+
+  it("ends without an error when its page closes it while it is away", async () => {
+    const enclave = new Enclave();
+    const { connection, closed } = await returning(enclave, 2);
+    const before = enclave.received.length;
+    enclave.close(1006);
+    while (enclave.received.length === before) await settle();
+
+    connection.close();
+    await expect.poll(() => closed).toEqual([undefined]);
+    enclave.emit(CREATED);
+    await settle();
+    expect(closed).toEqual([undefined]);
+    expect(enclave.left).toBe(true);
+  });
+
+  it("ends a session the network took when it was not asked to come back", async () => {
+    const enclave = new Enclave();
+    const { closed, away } = await returning(enclave, 0);
+    enclave.close(1006);
+    expect(closed.map((error) => error?.message)).toEqual(["the connection to the harness closed"]);
+    expect(away).toEqual([]);
+    expect(enclave.connections).toBe(1);
   });
 });

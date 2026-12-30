@@ -1,5 +1,7 @@
 import { vi } from "vitest";
 
+import { PLAYER_PROCESSOR } from "../src/worklets.js";
+
 /** A microphone track as a test's browser gives one. */
 export interface Track {
   stop: ReturnType<typeof vi.fn>;
@@ -35,7 +37,11 @@ export function stubAudio(played = 0) {
       this.closed = true;
     }
   }
+  let player: FakeAudioWorkletNode | undefined;
   class FakeAudioWorkletNode {
+    constructor(_context: unknown, processor: string) {
+      if (processor === PLAYER_PROCESSOR) player = this;
+    }
     readonly port = {
       onmessage: null as ((event: { data: unknown }) => void) | null,
       postMessage: ({ type, num }: { type: string; num: number }) => {
@@ -60,6 +66,10 @@ export function stubAudio(played = 0) {
     modules,
     gains,
     getUserMedia,
+    /** Tells the page what the player's worklet reports of a reply's playback. */
+    report(data: { type: string; num: number; played: number }): void {
+      player?.port.onmessage?.({ data });
+    },
     /** Gives the page the microphone it asked for longest ago, and returns its track. */
     grant(): Track {
       const track: Track = { stop: vi.fn(), onended: null };
