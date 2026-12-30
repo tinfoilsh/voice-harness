@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -142,6 +143,7 @@ func (s *Session) judge(r *reply, input string) {
 	cancel()
 	judgment := &Judgment{}
 	wait := r.pause
+	overheard := false
 	if err != nil {
 		judgment.Note = noteNoVerdict + err.Error()
 		if errors.Is(err, context.DeadlineExceeded) {
@@ -162,11 +164,15 @@ func (s *Session) judge(r *reply, input string) {
 				wait = stretch(r.pause, r.maxPause, 1-invited/invitedThreshold)
 			}
 		}
-		if asked && complete < unfinished {
+		brokenOff := asked && complete < unfinished
+		if brokenOff {
 			wait = stretch(r.hold, r.maxHold, 1-complete/unfinished)
 		}
 		if addressed, asked := answers[questionAddressed]; asked {
 			judgment.Addressed = &addressed
+			// A turn that breaks off may still turn to the assistant: it
+			// is overheard only once its time to go on has passed.
+			overheard = addressed < addressedThreshold && !brokenOff
 		}
 	}
 	judgment.Held = wait > 0
@@ -174,7 +180,11 @@ func (s *Session) judge(r *reply, input string) {
 	s.mu.Lock()
 	r.judgment = judgment
 	r.markLocked("judged")
+	overheard = overheard && r.status == statusRunning
 	s.mu.Unlock()
+	if overheard {
+		s.overhear(r)
+	}
 	if judgment.Held {
 		hold := time.NewTimer(wait)
 		defer hold.Stop()
@@ -229,7 +239,27 @@ func (s *Session) passLocked(r *reply, reason string) {
 	r.cancel()
 	close(r.decided)
 	<-r.finished
+	if reason == SkippedNotAddressed {
+		s.overhear(r)
+	}
 	s.emit(ServerEvent{Type: ServerResponseSkipped, ItemID: r.item, Reason: reason, Judgment: judgment})
+}
+
+// overhear marks the turns a reply was to answer as not said to the
+// assistant, and tells the client of each that was not marked before.
+func (s *Session) overhear(r *reply) {
+	var marked []string
+	s.mu.Lock()
+	for index := range s.items {
+		if item := &s.items[index]; !item.overheard && slices.Contains(r.heard, item.ID) {
+			item.overheard = true
+			marked = append(marked, item.ID)
+		}
+	}
+	s.mu.Unlock()
+	for _, id := range marked {
+		s.emit(ServerEvent{Type: ServerItemOverheard, ItemID: id})
+	}
 }
 
 // interruption asks whether words said over a reply are meant to stop it.

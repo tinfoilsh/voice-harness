@@ -302,9 +302,10 @@ func seconds(sample int) float64 {
 // split between speakers goes whole to the one who said most of its words,
 // and on a tie to the speaker of the sentence before it when that is one of
 // them: a service that shows who said what shows no sentence in two pieces.
+// The parts of a turn the session took as not said to the assistant say so.
 func spokenParts(item Item) []SpokenPart {
 	if len(item.Content) == 0 || len(item.Content[0].Segments) == 0 {
-		return []SpokenPart{{Text: item.text()}}
+		return []SpokenPart{{Text: item.text(), Overheard: item.overheard}}
 	}
 	var parts []SpokenPart
 	var sentence []string
@@ -325,7 +326,7 @@ func spokenParts(item Item) []SpokenPart {
 		if last := len(parts) - 1; last >= 0 && before == speaker {
 			parts[last].Text += wordSeparator + words
 		} else {
-			part := SpokenPart{Speaker: speakerNumber(speaker), Text: words}
+			part := SpokenPart{Speaker: speakerNumber(speaker), Text: words, Overheard: item.overheard}
 			if part.Speaker == 0 {
 				part.Name = speaker
 			}
