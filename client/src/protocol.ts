@@ -55,7 +55,7 @@ export interface Session {
   tools: FunctionTool[];
   /** What a reply is made of: audio with its transcript, or text alone. */
   output_modalities: ["audio"] | ["text"];
-  /** The most tokens a reply may have, from 1 to 4096; a model that thinks has an allowance for it on top. */
+  /** The most tokens a reply may have, from 1 to 4096; a model that thinks has an allowance of 16384 tokens for it on top. */
   max_output_tokens: number;
   /**
    * What the session is told on top of a reply: what the decision model found

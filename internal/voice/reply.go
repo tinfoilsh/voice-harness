@@ -19,8 +19,10 @@ import (
 
 const (
 	// A reply's tokens are bounded by its settings, and thinking counts
-	// against the bound, so thinking gets its own allowance on top.
-	maxReasoningTokens = 2048
+	// against the bound, so thinking gets its own allowance on top. At a
+	// high effort a model thinks well past a few thousand tokens, and a
+	// reply whose thinking reaches the bound is cut short or says nothing.
+	maxReasoningTokens = 16384
 	maxToolRounds      = 4
 	// sentencePause is the silence between two sentences of a reply. A voice
 	// that is asked for one sentence at a time returns each without the

@@ -235,7 +235,7 @@ type Settings struct {
 	// are text with no audio.
 	OutputModalities []string `json:"output_modalities"`
 	// MaxOutputTokens bounds a reply's tokens. A model that thinks has an
-	// allowance for it on top.
+	// allowance of 16384 tokens for it on top.
 	MaxOutputTokens int `json:"max_output_tokens"`
 	// Include names what the session is told on top: IncludeJudgment,
 	// IncludeMetrics. The Realtime API has the setting, with values of its
