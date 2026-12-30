@@ -1290,9 +1290,9 @@ func TestATurnLeftWithoutAVerdictIsOverheardWhenItIsSkipped(t *testing.T) {
 	c := newClient(t, up, inARoom)
 	c.say(up, "Did you lock the door?")
 
-	skipped := c.next(ServerResponseSkipped, 1)
+	skipped, overheard := c.next(ServerResponseSkipped, 1), c.next(ServerItemOverheard, 1)
 	types := c.types()
-	if skipped.Reason != SkippedNotAddressed || c.next(ServerItemOverheard, 1).ItemID != c.items()[0].ID ||
+	if skipped.Reason != SkippedNotAddressed || overheard.ItemID != c.items()[0].ID ||
 		slices.Index(types, ServerItemOverheard) > slices.Index(types, ServerResponseSkipped) {
 		t.Fatalf("a turn without a verdict: %+v among %v", skipped, types)
 	}
