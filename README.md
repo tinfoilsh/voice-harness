@@ -56,7 +56,7 @@ Audio is mono 16-bit PCM in base64, 16 kHz from the client and 24 kHz to it. A s
 | `reasoning.effort` | `none` | How much the model thinks before it answers, passed to the model as given: `gpt-oss-120b` refuses `none`. Empty leaves it to the model |
 | `tools` | none | Functions the model may call: `{type: "function", name, description, parameters}`. The client runs them |
 | `output_modalities` | `["audio"]` | What a reply is made of: `["audio"]` is speech with its transcript, `["text"]` text with no audio |
-| `max_output_tokens` | `1024` | The most tokens a reply may have, from 1 to 4096; a reply that reaches it ends there, `incomplete`. A model that thinks has an allowance for it on top |
+| `max_output_tokens` | `1024` | The most tokens a reply may have, from 1 to 4096; a reply that reaches it ends there, `incomplete`. A model that thinks has an allowance of 16384 tokens for it on top |
 | `include` | `[]` | What a session is told on top: `response.judgment`, what the decision model found about the turn a reply answers, and `response.metrics`, what was heard of a reply and how long its steps took. They are for someone who studies a conversation and change more freely than the rest |
 | `metadata` | none | An object that the harness hands, as it is, to the service that writes the replies when the enclave has one of its own (see [Deployment](#deployment)): what that service needs to know of the conversation. No model service of the router gets it. At most 16 KiB; `{}` clears it |
 | `audio.input.transcription.model` | `voxtral-mini-4b-realtime` | The recognizer |
