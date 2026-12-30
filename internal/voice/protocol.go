@@ -224,8 +224,8 @@ type ToolFunction struct {
 type Settings struct {
 	Type         string `json:"type"`
 	Instructions string `json:"instructions"`
-	// Model answers; Reasoning.Effort is sent to it as given, and left out
-	// when empty.
+	// Model answers; Reasoning.Effort is sent to it the way the router's
+	// list of models says it takes one, and left out when empty.
 	Model     string    `json:"model"`
 	Reasoning Reasoning `json:"reasoning"`
 	// Tools are functions the client runs: it returns each call's result.

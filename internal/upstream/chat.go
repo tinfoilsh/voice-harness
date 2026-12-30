@@ -95,12 +95,24 @@ func (c *caller) Chat(ctx context.Context, request voice.ChatRequest, delta func
 		MaxTokens: request.MaxTokens, ReasoningEffort: request.ReasoningEffort, Tools: request.Tools,
 	}
 	own := c.service.responder != ""
+	// A model of the router is sent the effort the way the router's list of
+	// models says it takes one; the enclave's own service is sent it as
+	// reasoning_effort, as is a model that the list says nothing of.
+	var fields map[string]any
 	if own {
 		body.Metadata, body.Audio = request.Metadata, &chatAudio{Output: request.Voice}
 	} else {
 		body.Messages = unspoken(request.Messages)
+		if request.ReasoningEffort != "" {
+			if reasoning, found := c.reasoningOf(request.Model); found {
+				body.ReasoningEffort, fields = "", reasoning.fields(request.ReasoningEffort)
+			}
+		}
 	}
 	payload, err := json.Marshal(body)
+	if err == nil && len(fields) > 0 {
+		payload, err = withFields(payload, fields)
+	}
 	if err != nil {
 		return voice.ChatResult{}, err
 	}

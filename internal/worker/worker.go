@@ -141,6 +141,14 @@ func Run(ctx context.Context, router string, beside Beside, public []byte, setti
 	if beside.Credentials != "" {
 		service = service.WithAccess(beside.Credentials)
 	}
+	// The list of how the router's models take a reasoning effort is asked
+	// for while the worker waits for its caller; a reply that comes before
+	// it is sent its effort as reasoning_effort.
+	go func() {
+		listing, cancel := context.WithTimeout(ctx, upstream.ModelsLimit)
+		defer cancel()
+		service.LoadModels(listing)
+	}()
 	if err := front.Send(link.Ready, nil); err != nil {
 		return err
 	}
