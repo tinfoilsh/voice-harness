@@ -1221,6 +1221,83 @@ func TestTalkBetweenPeopleIsLeftUnansweredAndInTheConversation(t *testing.T) {
 	}
 }
 
+// patientRoom answers only what is meant for the assistant and gives a turn
+// the low eagerness's time to go on.
+const patientRoom = `{"respond":"when_addressed","audio":{"input":{"turn_detection":{"type":"semantic_vad","eagerness":"low"}}}}`
+
+func TestTalkNotMeantForTheAssistantIsToldAsOverheardBeforeItsReplyIsSkipped(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		up := &stubUpstream{decide: byName, turns: []stubTurn{{text: "Nobody asked me."}, {text: "It is noon."}}}
+		c := newClient(t, up, patientRoom)
+		silence := eagerness[EagernessLow]
+
+		// A finished line that is not for the assistant is told at once,
+		// while its speaker still has time to go on.
+		began := time.Now()
+		c.say(up, "Did you lock the door?")
+		synctest.Wait()
+		if overheard := c.next(ServerItemOverheard, 1); overheard.ItemID != c.items()[0].ID || time.Since(began) != 0 {
+			t.Fatalf("overheard %+v after %v", overheard, time.Since(began))
+		}
+		if c.count(ServerResponseSkipped) != 0 {
+			t.Fatalf("the turn was given no time to go on: %v", c.types())
+		}
+		if skipped := c.next(ServerResponseSkipped, 1); skipped.Reason != SkippedNotAddressed || time.Since(began) != silence.pause-silence.end {
+			t.Fatalf("skipped %+v after %v", skipped, time.Since(began))
+		}
+
+		// A turn meant for the assistant is not, and what was overheard is
+		// told once.
+		c.say(up, DefaultAssistantName+", what time is it?")
+		c.playAll(1)
+		if c.count(ServerItemOverheard) != 1 {
+			t.Fatalf("overheard turns: %v", c.types())
+		}
+	})
+}
+
+func TestATurnThatBreaksOffIsOverheardOnlyOnceItHadTimeToGoOn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		brokenOff := func(context.Context, DecisionRequest) (map[string]float64, error) {
+			return map[string]float64{questionComplete: testNo, questionAddressed: testNo}, nil
+		}
+		up := &stubUpstream{decide: brokenOff, turns: []stubTurn{{text: "Nobody asked me."}}}
+		c := newClient(t, up, patientRoom)
+		silence := eagerness[EagernessLow]
+
+		c.say(up, "Did you lock the")
+		synctest.Wait()
+		time.Sleep(silence.hold - silence.end - time.Millisecond)
+		synctest.Wait()
+		if c.count(ServerItemOverheard)+c.count(ServerResponseSkipped) != 0 {
+			t.Fatalf("a turn that breaks off was judged before it could go on: %v", c.types())
+		}
+		time.Sleep(time.Millisecond)
+		synctest.Wait()
+		types := c.types()
+		overheard, skipped := slices.Index(types, ServerItemOverheard), slices.Index(types, ServerResponseSkipped)
+		if overheard < 0 || skipped < overheard || c.next(ServerItemOverheard, 1).ItemID != c.items()[0].ID || c.next(ServerResponseSkipped, 1).Reason != SkippedNotAddressed {
+			t.Fatalf("once the turn had its time: %v", types)
+		}
+	})
+}
+
+func TestATurnLeftWithoutAVerdictIsOverheardWhenItIsSkipped(t *testing.T) {
+	failing := func(context.Context, DecisionRequest) (map[string]float64, error) {
+		return nil, errors.New("the decision model is away")
+	}
+	up := &stubUpstream{decide: failing, turns: []stubTurn{{text: "Nobody asked me."}}}
+	c := newClient(t, up, inARoom)
+	c.say(up, "Did you lock the door?")
+
+	skipped, overheard := c.next(ServerResponseSkipped, 1), c.next(ServerItemOverheard, 1)
+	types := c.types()
+	if skipped.Reason != SkippedNotAddressed || overheard.ItemID != c.items()[0].ID ||
+		slices.Index(types, ServerItemOverheard) > slices.Index(types, ServerResponseSkipped) {
+		t.Fatalf("a turn without a verdict: %+v among %v", skipped, types)
+	}
+}
+
 func TestReplyIsHeldUntilTheVerdictOnItsTurn(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		verdict := make(chan float64)
@@ -1949,6 +2026,16 @@ func TestASessionAnswersOnlyWhatIsMeantForItOnceItHasHeardTwoPeople(t *testing.T
 	}
 	if instructions := deref(up.requests[len(up.requests)-1].Messages[0].Content); !strings.Contains(instructions, room) {
 		t.Fatalf("the group was not answered as a room is: %q", instructions)
+	}
+	// The reply service is told which of the words it is sent were not
+	// said to the assistant.
+	asked := up.requests[len(up.requests)-1].Messages
+	want := []SpokenPart{
+		{Speaker: 2, Text: "Are you still coming for dinner tonight?", Overheard: true},
+		{Speaker: 1, Text: DefaultAssistantName + ", how far is it?"},
+	}
+	if got := asked[len(asked)-1].Spoken; !slices.Equal(got, want) {
+		t.Fatalf("the reply service was told %+v, want %+v", got, want)
 	}
 }
 

@@ -22,7 +22,7 @@ const (
 // Events a client sends.
 // ProtocolRevision counts the changes to what clients and the harness say to
 // each other: it is raised with each of them.
-const ProtocolRevision = 2
+const ProtocolRevision = 3
 
 const (
 	ClientSessionUpdate = "session.update"
@@ -75,8 +75,11 @@ const (
 	// a reply lower while the words said over it are awaited, and restore to
 	// bring it back; a service's status is the state of its connection; a
 	// sentence of a reply comes with where its audio is in the reply's
-	// audio, so that a client can show the words as they are spoken.
+	// audio, so that a client can show the words as they are spoken; a turn
+	// is overheard once the session takes it as not said to the assistant,
+	// which it tells as soon as it does, before the turn's reply is skipped.
 	ServerResponseSkipped = "response.skipped"
+	ServerItemOverheard   = "conversation.item.overheard"
 	ServerSentenceDone    = "response.output_audio_sentence.done"
 	ServerPlaybackClear   = "playback.clear"
 	ServerPlaybackDuck    = "playback.duck"
@@ -201,11 +204,13 @@ type Message struct {
 // SpokenPart is words of a spoken message that one speaker said. Speaker is
 // the speaker's number, from 1 in the order the diarizer first heard the
 // voices, and Name the name of a speaker a client named instead. A part of a
-// speaker nobody could tell has neither.
+// speaker nobody could tell has neither. Overheard is set for words the
+// session took as not said to the assistant.
 type SpokenPart struct {
-	Speaker int    `json:"speaker,omitempty"`
-	Name    string `json:"name,omitempty"`
-	Text    string `json:"text"`
+	Speaker   int    `json:"speaker,omitempty"`
+	Name      string `json:"name,omitempty"`
+	Text      string `json:"text"`
+	Overheard bool   `json:"overheard,omitempty"`
 }
 
 type ToolCall struct {
@@ -428,6 +433,9 @@ type Item struct {
 	Name      string  `json:"name,omitempty"`
 	Arguments string  `json:"arguments,omitempty"`
 	Output    *string `json:"output,omitempty"`
+	// overheard is set once the session has taken a spoken turn as not said
+	// to the assistant.
+	overheard bool
 }
 
 // Segment is a part of a spoken turn that one speaker said: where two people

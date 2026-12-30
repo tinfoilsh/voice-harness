@@ -275,6 +275,8 @@ export type ServerEvent =
   // The events below are not in the Realtime API.
   /** A turn gets no reply. */
   | { type: "response.skipped"; item_id: string; reason: "not_addressed" | "turn_continued" | "not_an_interruption"; judgment?: Judgment }
+  /** The session takes a spoken turn as not said to the assistant; it says so as soon as it does, before the turn's reply is skipped. */
+  | { type: "conversation.item.overheard"; item_id: string }
   /** Stop playing the reply now, and answer with `playback.cleared`. */
   | { type: "playback.clear"; response_id: string }
   /** Play the reply lower while the words said over it are awaited, then at its own volume again. */

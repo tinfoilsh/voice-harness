@@ -68,10 +68,12 @@ type reply struct {
 	settings Settings
 	// item is the spoken turn the reply answers, and turns how many items at
 	// the end of the conversation that turn is: more than one when the
-	// caller went on after a reply nobody heard. latest is their words.
+	// caller went on after a reply nobody heard. latest is their words, and
+	// heard the items themselves when the turn is judged.
 	item   string
 	turns  int
 	latest string
+	heard  []string
 	// room has the reply written for several people, of whom not everyone
 	// speaks to the assistant: Session.room at the reply's start.
 	room bool
@@ -262,6 +264,7 @@ func (s *Session) startReply(item *Item, spoken bool, own *Settings) {
 		var said []string
 		for _, part := range s.items[from:] {
 			said = append(said, part.text())
+			r.heard = append(r.heard, part.ID)
 		}
 		r.latest = strings.Join(said, wordSeparator)
 		header := talkHeader
