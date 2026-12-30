@@ -118,7 +118,8 @@ func TestRepliesAreAskedOfTheEnclavesOwnService(t *testing.T) {
 	var invalid int
 	question := "Hi"
 	reed := voice.AudioOutput{Model: "voxtral-tts", Voice: "reed", Speed: 1.2}
-	request := voice.ChatRequest{Model: "auto", Messages: []voice.Message{{Role: "user", Content: &question}}, Metadata: json.RawMessage(`{"thread":"t1"}`), Voice: reed}
+	parts := []voice.SpokenPart{{Speaker: 2, Text: "Hi"}}
+	request := voice.ChatRequest{Model: "auto", Messages: []voice.Message{{Role: "user", Content: &question, Spoken: parts}}, Metadata: json.RawMessage(`{"thread":"t1"}`), Voice: reed}
 	heed := func(delta voice.ChatDelta) {
 		text.WriteString(delta.Text)
 		if delta.InvalidVoice {
@@ -137,6 +138,9 @@ func TestRepliesAreAskedOfTheEnclavesOwnService(t *testing.T) {
 	if asked.Model != "auto" || len(asked.Messages) != 1 || string(asked.Metadata) != `{"thread":"t1"}` || asked.Audio == nil || asked.Audio.Output != reed {
 		t.Fatalf("the enclave's service was asked %+v, with the voice %+v", asked, asked.Audio)
 	}
+	if !slices.Equal(asked.Messages[0].Spoken, parts) {
+		t.Fatalf("the enclave's service was told the parts %+v", asked.Messages[0].Spoken)
+	}
 	// The service changes the voice in its stream.
 	if invalid != 1 || len(changes) != 1 || *changes[0].Voice != "iris" || *changes[0].Speed != 0.9 || changes[0].Model != nil {
 		t.Fatalf("the voice was changed to %+v with %d refusals", changes, invalid)
@@ -146,17 +150,22 @@ func TestRepliesAreAskedOfTheEnclavesOwnService(t *testing.T) {
 		t.Fatalf("speech: %v, the router was asked %q", err, routed)
 	}
 
-	// The router's language model is told nothing of the metadata or the
-	// voice, and changes no voice.
+	// The router's language model is told nothing of the metadata, the
+	// voice or the parts by speaker, and changes no voice.
 	var sent chatBody
+	var body []byte
 	plain := standIn(t, func(w http.ResponseWriter, r *http.Request) {
-		json.NewDecoder(r.Body).Decode(&sent)
+		body, _ = io.ReadAll(r.Body)
+		json.Unmarshal(body, &sent)
 		w.Header().Set("Content-Type", "text/event-stream")
 		fmt.Fprintf(w, "data: %s\n\ndata: %s\n\n", revoiced, sseDone)
 	})
 	changes = nil
 	if _, err := plain.Chat(context.Background(), request, heed); err != nil || sent.Model != "auto" || sent.Metadata != nil || sent.Audio != nil || len(changes) != 0 {
 		t.Fatalf("the router's language model was asked %+v and changed the voice to %+v: %v", sent, changes, err)
+	}
+	if len(sent.Messages) != 1 || sent.Messages[0].Content == nil || *sent.Messages[0].Content != question || bytes.Contains(body, []byte("spoken")) || request.Messages[0].Spoken == nil {
+		t.Fatalf("the router's language model was sent %s", body)
 	}
 }
 

@@ -181,9 +181,7 @@ func (s *Session) heard(probability float32, window []byte) {
 	for _, event := range events {
 		switch event {
 		case speechConfirmed:
-			if audible {
-				s.overhears(r)
-			}
+			s.overhears(r)
 			s.speechStarted(hear.segmentAt, audible && (interruptions == InterruptionsAnySpeech || interruptions == InterruptionsIntentional), r)
 		case segmentKept:
 			hear.sending = false
@@ -314,7 +312,7 @@ func (s *Session) restore(r *reply) {
 func (s *Session) judged() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.turn != nil && (s.turn.judging || s.turn.judgedWords > 0 || s.turn.held != "")
+	return s.turn != nil && (s.turn.judging || s.turn.judgedWords > 0 || s.turn.echoing)
 }
 
 // askInterrupt stops a reply, once.

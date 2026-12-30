@@ -260,17 +260,25 @@ func (j *Judgment) interrupts() bool {
 	return j.Interruption == nil || *j.Interruption >= interruptionThreshold
 }
 
+// stops reports that the verdict on words said over a reply stops the reply.
+// Words without a verdict stop it too, unless own says that each was a word
+// the reply had itself said when they came: those may be its echo, and a
+// verdict that is late or missing ends no reply for them.
+func (j *Judgment) stops(own bool) bool {
+	return j.interrupts() && (j.Interruption != nil || !own)
+}
+
 // judgeInterruption stops the reply a turn talks over if its words so far
-// are meant to.
-func (s *Session) judgeInterruption(t *turn, r *reply, said string) {
-	judgment := s.interruption(r, said)
+// are meant to. own says that the reply had itself said each of them.
+func (s *Session) judgeInterruption(t *turn, r *reply, said string, own bool) {
+	stops := s.interruption(r, said).stops(own)
 	s.mu.Lock()
 	t.judging = false
-	if judgment.interrupts() {
+	if stops {
 		t.over = nil
 	}
 	s.mu.Unlock()
-	if judgment.interrupts() && r.ctx.Err() == nil {
+	if stops && r.ctx.Err() == nil {
 		s.askInterrupt(r, ReasonTurnDetected)
 	}
 }
@@ -283,11 +291,12 @@ func (s *Session) aside(t *turn, said string) *Judgment {
 	over := t.over
 	playing := over != nil && over.status == statusRunning && !over.asked
 	judged := s.settings.Interruptions == InterruptionsIntentional
+	own := t.repeats(said)
 	s.mu.Unlock()
 	if !playing || !judged {
 		return nil
 	}
-	if judgment := s.interruption(over, said); !judgment.interrupts() {
+	if judgment := s.interruption(over, said); !judgment.stops(own) {
 		return judgment
 	}
 	return nil

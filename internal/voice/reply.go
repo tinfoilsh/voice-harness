@@ -72,6 +72,9 @@ type reply struct {
 	item   string
 	turns  int
 	latest string
+	// room has the reply written for several people, of whom not everyone
+	// speaks to the assistant: Session.room at the reply's start.
+	room bool
 	// The decision model is asked whether the turn was meant for the
 	// assistant and whether it was finished. A turn that is not is given
 	// hold to go on.
@@ -112,10 +115,12 @@ type reply struct {
 	clientSetVoice bool
 	// The client reports when playback starts and where it ends. In between
 	// the reply is audible, and its position follows the clock.
-	audioSamples    int
-	played          int
-	audible         bool
-	audibleSince    time.Time
+	audioSamples int
+	played       int
+	audible      bool
+	audibleSince time.Time
+	// quiet is when the reply was last heard to stop being played.
+	quiet           time.Time
 	onset           int
 	playbackStarted bool
 	// asked is set once the reply is to be stopped.
@@ -225,7 +230,8 @@ func (s *Session) startReply(item *Item, spoken bool, own *Settings) {
 		r.item = s.items[len(s.items)-1].ID
 	}
 	detection := settings.Audio.Input.TurnDetection
-	r.askAddressed = spoken && settings.Respond == RespondWhenAddressed
+	r.room = s.room(settings, item)
+	r.askAddressed = spoken && r.room
 	if spoken && detection != nil && detection.Type == TurnSemantic {
 		silence := eagerness[detection.Eagerness]
 		r.askComplete = true
@@ -337,7 +343,7 @@ func (s *Session) run(r *reply) {
 	running := r.status == statusRunning
 	played := r.heardLocked()
 	r.played = played
-	r.audible = false
+	r.hushLocked()
 	s.mu.Unlock()
 	if !running {
 		return
@@ -360,7 +366,7 @@ func (s *Session) run(r *reply) {
 // tool before the reply is admitted.
 func (s *Session) converse(r *reply, sentences chan<- sentence) error {
 	instructions := r.settings.Instructions
-	room, label := r.settings.Respond == RespondWhenAddressed, r.settings.Audio.Input.Diarization != nil
+	room, label := r.room, r.settings.Audio.Input.Diarization != nil
 	if room {
 		unlabeled := roomUnlabeled
 		if label {
@@ -744,7 +750,8 @@ func (s *Session) interruptLocked(r *reply, reason string) {
 	r.status = statusStopping
 	estimate := r.heardLocked()
 	// Stop the playback clock while waiting for the player's exact position.
-	r.played, r.audible = estimate, false
+	r.played = estimate
+	r.hushLocked()
 	s.mu.Unlock()
 	r.cancel()
 	if r.settings.textOnly() {
@@ -789,7 +796,8 @@ func samplesPerRune(chunks []*speech.Chunk) float64 {
 // all that was sent.
 func (s *Session) finish(r *reply, status, reason string, played int, source string) {
 	s.mu.Lock()
-	r.status, r.audible = status, false
+	r.status = status
+	r.hushLocked()
 	played = max(0, min(played, r.audioSamples))
 	r.played = played
 	perRune := samplesPerRune(r.chunks)

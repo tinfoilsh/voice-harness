@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -55,7 +56,8 @@ const (
 	// AttestLimit is how long verifying the inference router may take.
 	AttestLimit = time.Minute
 	// linkDescriptor is where a worker process finds its link to the front.
-	linkDescriptor = 3
+	linkDescriptor  = 3
+	softMemoryBytes = 768 << 20
 
 	bearer = "Bearer "
 )
@@ -111,8 +113,11 @@ type clientEvent struct {
 
 // Run confines the process, verifies the inference router and serves the
 // caller the front sends over the inherited link. beside names the services
-// of the enclave that the worker uses.
-func Run(ctx context.Context, router string, beside Beside, public []byte) error {
+// of the enclave that the worker uses, and settings are what the session has
+// until its caller changes them.
+func Run(ctx context.Context, router string, beside Beside, public []byte, settings voice.Settings) error {
+	confine.CloseExtraFiles(linkDescriptor)
+	debug.SetMemoryLimit(softMemoryBytes)
 	ports, err := beside.Ports()
 	if err != nil {
 		return err
@@ -139,7 +144,7 @@ func Run(ctx context.Context, router string, beside Beside, public []byte) error
 	if err := front.Send(link.Ready, nil); err != nil {
 		return err
 	}
-	return Serve(ctx, front, public, service.For, DefaultLimits)
+	return Serve(ctx, front, public, service.For, DefaultLimits, settings)
 }
 
 // caller is the link as the transport of the caller's channel.
@@ -204,8 +209,9 @@ func (c *caller) exchange(peer []byte) ([]byte, error) {
 
 // Serve runs one caller's session over the link and returns when it is over.
 // public is the enclave's key as the caller verified it. A session that
-// passes one of limits is ended.
-func Serve(ctx context.Context, front *link.Link, public []byte, services Services, limits Limits) error {
+// passes one of limits is ended. settings are what the session has until its
+// caller changes them.
+func Serve(ctx context.Context, front *link.Link, public []byte, services Services, limits Limits, settings voice.Settings) error {
 	defer front.Close()
 	ctx, end := context.WithCancelCause(ctx)
 	defer end(nil)
@@ -261,7 +267,7 @@ func Serve(ctx context.Context, front *link.Link, public []byte, services Servic
 	unproven := time.AfterFunc(limits.Authorize, func() { end(errUnproven) })
 	defer unproven.Stop()
 	model := services(func() string { return *from.credential.Load() }, func() { unproven.Stop() }, func() { end(errRefused) })
-	session := voice.NewSession(ctx, model, emit)
+	session := voice.NewSession(ctx, model, emit, settings)
 	if err := session.Start(first.Session); err != nil {
 		return refuse(err.Error())
 	}
