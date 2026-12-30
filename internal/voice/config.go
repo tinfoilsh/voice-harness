@@ -113,6 +113,20 @@ func DefaultSettings() Settings {
 	}
 }
 
+// SettingsFrom is the settings a deployment's sessions start with: the
+// defaults, with those the deployment names laid over them as the session
+// object of a session.update does, or the defaults alone when it names none.
+func SettingsFrom(deployment string) (Settings, error) {
+	if named := bytes.TrimSpace([]byte(deployment)); len(named) > 0 && (named[0] != '{' || !json.Valid(named)) {
+		return Settings{}, errors.New("the deployment's settings are not one JSON object")
+	}
+	update, err := parseUpdate(json.RawMessage(deployment))
+	if err != nil {
+		return Settings{}, err
+	}
+	return DefaultSettings().with(update)
+}
+
 // parseUpdate reads a session.update's settings. A setting this service does
 // not have is refused, so that a client learns of it.
 func parseUpdate(raw json.RawMessage) (*SettingsUpdate, error) {
@@ -292,7 +306,7 @@ func (c Settings) with(u *SettingsUpdate) (Settings, error) {
 		into  *string
 		among []string
 	}{
-		{"respond", u.Respond, &c.Respond, []string{RespondAlways, RespondWhenAddressed, RespondOnRequest}},
+		{"respond", u.Respond, &c.Respond, []string{RespondAlways, RespondWhenAddressed, RespondOnRequest, RespondAuto}},
 		{"interruptions", u.Interruptions, &c.Interruptions, []string{InterruptionsAnySound, InterruptionsAnySpeech, InterruptionsIntentional, InterruptionsOff}},
 	} {
 		if choice.value == nil {

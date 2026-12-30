@@ -2,6 +2,7 @@ package voice
 
 import (
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -39,6 +40,47 @@ const (
 		"said it, such as \"Speaker 1:\": people whose names are not known are numbered in the order they first " +
 		"spoke. A label can be wrong, and a line without one could not be attributed. Never read these labels aloud."
 )
+
+// companyWords is how many words in a row a speaker has to say to count as
+// one of the people in the room: the diarizer tells voices apart word by
+// word, and a word or two can go to a voice nobody has.
+const companyWords = 4
+
+// severalSpeakers reports whether the spoken turns hold the words of two
+// people: two speakers who each said companyWords words in a row.
+func severalSpeakers(items []Item) bool {
+	heard := map[string]bool{}
+	for _, item := range items {
+		if item.Type != ItemMessage || item.Role != RoleUser || len(item.Content) == 0 {
+			continue
+		}
+		for _, part := range item.Content[0].Segments {
+			if part.Speaker != "" && len(strings.Fields(part.Text)) >= companyWords {
+				heard[part.Speaker] = true
+			}
+		}
+	}
+	return len(heard) > 1
+}
+
+// room reports whether only turns meant for the assistant are answered: as
+// settings.Respond says, and with RespondAuto from the turn on, item or one
+// before it, with which a session that tells speakers apart has heard two
+// people. The turns a client supplied with their speakers count as heard.
+// Session.mu is held.
+func (s *Session) room(settings Settings, item *Item) bool {
+	if settings.Respond != RespondAuto {
+		return settings.Respond == RespondWhenAddressed
+	}
+	if !s.company && settings.Audio.Input.Diarization != nil {
+		turns := s.items
+		if item != nil {
+			turns = append(slices.Clip(turns), *item)
+		}
+		s.company = severalSpeakers(turns)
+	}
+	return s.company
+}
 
 // sentenceClosers may follow the mark that ends a sentence, as a quotation
 // or a bracket closes after it.

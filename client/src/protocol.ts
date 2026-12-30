@@ -100,9 +100,11 @@ export interface Session {
   assistant_name: string;
   /**
    * When a spoken turn is answered: always, only when it is meant for the
-   * assistant (for several people in a room), or only on `response.create`.
+   * assistant (for several people in a room), only on `response.create`, or
+   * always until a session that tells speakers apart has heard two people
+   * and from then on only when it is meant for the assistant.
    */
-  respond: "always" | "when_addressed" | "on_request";
+  respond: "always" | "when_addressed" | "on_request" | "auto";
   /**
    * What stops a reply that is being played: any sound the detector takes
    * for a voice, any words, only words meant for the assistant, or nothing,

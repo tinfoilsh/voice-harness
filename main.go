@@ -28,6 +28,7 @@ import (
 	"github.com/tinfoilsh/voice-harness/internal/confine"
 	"github.com/tinfoilsh/voice-harness/internal/front"
 	"github.com/tinfoilsh/voice-harness/internal/spawn"
+	"github.com/tinfoilsh/voice-harness/internal/voice"
 	"github.com/tinfoilsh/voice-harness/internal/worker"
 )
 
@@ -39,11 +40,11 @@ const (
 	defaultSpare    = 2
 	headerLimit     = 10 * time.Second
 	// workerCommand is the first argument of a worker process, followed by
-	// the router's host, the enclave's public key, and the addresses of the
-	// enclave's own services for replies and for credentials, each empty
-	// without one.
+	// the router's host, the enclave's public key, the addresses of the
+	// enclave's own services for replies and for credentials, and the
+	// settings the deployment's sessions start with, each empty without one.
 	workerCommand   = "worker"
-	workerArguments = 6
+	workerArguments = 7
 	// frontCommand is the first argument of a front that asks a spawner for
 	// its workers, over the descriptor it inherits after the standard ones.
 	frontCommand      = "front"
@@ -61,8 +62,12 @@ const (
 func main() {
 	if len(os.Args) == workerArguments && os.Args[1] == workerCommand {
 		public, err := hex.DecodeString(os.Args[3])
+		var settings voice.Settings
 		if err == nil {
-			err = worker.Run(context.Background(), os.Args[2], worker.Beside{Responder: os.Args[4], Credentials: os.Args[5]}, public)
+			settings, err = voice.SettingsFrom(os.Args[6])
+		}
+		if err == nil {
+			err = worker.Run(context.Background(), os.Args[2], worker.Beside{Responder: os.Args[4], Credentials: os.Args[5]}, public, settings)
 		}
 		if err != nil {
 			slog.Error("worker", "error", err)
@@ -80,6 +85,7 @@ func main() {
 	spare := flag.Int("spare-workers", cmp.Or(spares, defaultSpare), "workers kept ready for the next callers")
 	responder := flag.String("responder", os.Getenv("VOICE_RESPONDER_URL"), "address of a chat completions service of this enclave that writes the replies, in place of the router's language model")
 	credentials := flag.String("credentials", os.Getenv("VOICE_CREDENTIAL_URL"), "address of a service of this enclave that trades a caller's credential for what the model services are shown")
+	settings := flag.String("session-defaults", os.Getenv("VOICE_SESSION_DEFAULTS"), "settings every session starts with in place of the defaults they name, as the session object of a session.update")
 	arguments := os.Args[1:]
 	asksSpawner := len(arguments) > 0 && arguments[0] == frontCommand
 	if asksSpawner {
@@ -89,6 +95,10 @@ func main() {
 	beside := worker.Beside{Responder: *responder, Credentials: *credentials}
 	if _, err := beside.Ports(); err != nil {
 		slog.Error("unusable setting", "responder", beside.Responder, "credentials", beside.Credentials, "error", err)
+		os.Exit(1)
+	}
+	if _, err := voice.SettingsFrom(*settings); err != nil {
+		slog.Error("unusable setting", "session_defaults", *settings, "error", err)
 		os.Exit(1)
 	}
 
@@ -102,7 +112,7 @@ func main() {
 			slog.Error("unknown setting", "variable", workerIDsVariable, "value", ids, "want", uniqueIDs)
 			os.Exit(1)
 		}
-		os.Exit(superviseFront(self, arguments, *keyFile, *router, beside))
+		os.Exit(superviseFront(self, arguments, *keyFile, *router, beside, *settings))
 	}
 
 	key, err := channel.LoadKey(*keyFile)
@@ -114,7 +124,7 @@ func main() {
 		slog.Error("make the process undumpable", "error", err)
 		os.Exit(1)
 	}
-	start := front.Spawn(self, workerCommand, *router, hex.EncodeToString(key.PublicKey().Bytes()), beside.Responder, beside.Credentials)
+	start := front.Spawn(self, workerCommand, *router, hex.EncodeToString(key.PublicKey().Bytes()), beside.Responder, beside.Credentials, *settings)
 	if asksSpawner {
 		spawner, err := spawn.Connect(os.NewFile(spawnerDescriptor, "spawner"), key.PublicKey().Bytes())
 		if err != nil {
@@ -145,8 +155,9 @@ func main() {
 
 // superviseFront runs the front as the owner of the session key, without the
 // privileges of this process, and starts the front's workers, each under a
-// user id of its own. It returns the front's exit status.
-func superviseFront(self string, arguments []string, keyFile, router string, beside worker.Beside) int {
+// user id of its own and with the deployment's session settings. It returns
+// the front's exit status.
+func superviseFront(self string, arguments []string, keyFile, router string, beside worker.Beside, settings string) int {
 	if err := spawn.Check(); err != nil {
 		slog.Error("start the spawner", "error", err)
 		return 1
@@ -189,7 +200,7 @@ func superviseFront(self string, arguments []string, keyFile, router string, bes
 		if len(public) != publicKeyBytes {
 			return nil, errors.New("the front did not name the enclave's public key")
 		}
-		return []string{self, workerCommand, router, hex.EncodeToString(public), beside.Responder, beside.Credentials}, nil
+		return []string{self, workerCommand, router, hex.EncodeToString(public), beside.Responder, beside.Credentials, settings}, nil
 	}, true)
 	if err != nil {
 		slog.Error("spawner", "error", err)
